@@ -1,42 +1,66 @@
-# H2WAKE · Pi 4B + Pico H 듀얼코어
+# H2WAKE · Pi 4B + Pico H (C++)
 
-Pi 4B에서 USB/CSI 카메라의 얼굴과 눈을 감지합니다. 양쪽 눈이 연속 1.5초 이상 감기면 졸음 상태를 켜고 횟수를 한 번 증가시킵니다. 얼굴 위치, 감지 상태, 누적 횟수는 UART 한 링크로 전송합니다.
+Pi 4B가 카메라로 눈을 보고 졸음을 판정합니다. 두 눈을 1.5초 넘게 감으면 Pico H가 팬을 켜고, OLED의 졸음 횟수를 1 올립니다. 카메라는 2축 서보 거치대에 달려 있어 얼굴을 따라 움직입니다.
 
-| Pico H 작업 | 담당 |
+**설치·배선·플래시·캘리브레이션·테스트·당일 체크리스트: [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)**
+
+## 빠른 시작 (Pi 4B, Raspberry Pi OS 64bit)
+
+~~~sh
+git clone https://github.com/VERTEX-GIT/H2wake.git ~/H2wake && cd ~/H2wake
+scripts/enable_uart.sh && sudo reboot      # 처음 한 번
+scripts/install_cpp.sh                     # 빌드 + 자체 테스트
+scripts/pico_flash_cpp.sh                  # Pico 백업 → 확인 → UF2 플래시
+scripts/run.sh
+~~~
+
+## 구성
+
+| 보드 | 코어 | 하는 일 |
+| --- | --- | --- |
+| Pi 4B | 0 / 1 / 2-3 | 카메라 캡처 / 졸음 판정·UART·화면 / ONNX Runtime 얼굴 랜드마크 추론 |
+| Pico H | core0 | UART 수신, 좌우·상하 서보, 팬(GP17), USB 콘솔, 워치독 |
+| Pico H | core1 | I2C OLED 상태 표시 (멈춰도 core0은 계속 동작) |
+
+OLED에는 `UART: WAIT / ONLINE / LOST`, 상태, `FAN`, `TRACK`, `DROWSY` 누적 횟수가 표시됩니다. 1.2초 동안 유효한 패킷이 없으면 팬은 꺼지고 서보는 마지막 위치를 유지합니다.
+
+| 경로 | 내용 |
 | --- | --- |
-| 코어 0 | UART 수신, 팬 출력, 좌우·상하 서보 제어 |
-| 코어 1 | I2C OLED 구동 및 상태 표시 |
+| `cpp/pi` | Pi 4B 앱 (`cpp/build/h2wake`) |
+| `cpp/pico` | Pico H 펌웨어 (`h2wake_pico.uf2`, 미리 빌드한 파일은 `cpp/pico/prebuilt/`) |
+| `cpp/common/protocol.hpp` | UART 프로토콜 3 (양쪽 공용) |
+| `cpp/models` | MediaPipe Face Landmarker를 ONNX로 변환한 모델 |
+| `cpp/tests` | 하드웨어 없이 도는 테스트 (`cpp/build/h2wake_tests`) |
+| `main.py`, `pico/*.py` | 이전 Python 버전 (예비용, 아래) |
 
-OLED는 잠금으로 보호한 상태 값만 읽습니다. OLED가 없거나 I2C 통신에 실패해도 코어 0은 제어를 계속합니다. 두 코어는 하나의 RP2040에 있고 메모리와 MicroPython 런타임을 공유합니다. [MicroPython RP2 듀얼코어 예제](https://github.com/micropython/micropython/blob/master/examples/rp2/pio_uart_rx.py)
-
-OLED에는 `UART: WAIT / ONLINE / LOST`, 눈 감김 판정, `FAN`, `TRACK`, `DROWSY` 누적 횟수가 표시됩니다. 횟수는 **Pi에서 H2WAKE를 실행한 시점부터** 셉니다. 같은 상태가 여러 패킷으로 들어와도 중복 집계하지 않습니다. 약 1.2초 동안 유효한 UART 패킷이 없으면 팬은 꺼지고 서보는 마지막 위치를 유지합니다.
-
-## 연결
-
-두 보드와 서보 전원을 끈 뒤 배선하세요.
+## 배선 요약
 
 | Pi 4B | Pico H |
 | --- | --- |
-| BCM GPIO14 TX (물리 8번) | GP1 RX (물리 2번) |
-| GND (물리 9번) | GND (물리 3번) |
-
-현재 프로토콜은 Pi 4B에서 Pico H로 좌표와 상태를 보냅니다. 리턴 선이 필요한 확장을 할 때는 Pico GP0 TX(물리 1번)를 Pi GPIO15 RX(물리 10번)에 연결할 수 있습니다. UART는 3.3V 신호, 115200 baud, 8N1을 사용합니다. [Raspberry Pi 공식 UART 배선](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf#page=11)
+| 물리 8번 GPIO14 TX | 물리 2번 GP1 RX |
+| 물리 10번 GPIO15 RX (권장) | 물리 1번 GP0 TX |
+| 물리 6번 GND | 물리 3번 GND |
+| USB | micro-USB (전원·콘솔) |
 
 | Pico H | 주변 장치 |
 | --- | --- |
-| GP4 (물리 6번) | OLED SDA |
-| GP5 (물리 7번) | OLED SCL |
-| GND (예: 물리 8번) | OLED GND 및 주변 장치의 신호 기준 GND |
-| 3V3(OUT), 물리 36번 | 3.3V 전원을 지원하는 OLED의 VCC |
-| GP14 (물리 19번) | 좌우 서보 PWM |
-| GP15 (물리 20번) | 상하 서보 PWM |
-| GP17 (물리 22번) | 3.3V 제어 입력을 지원하는 팬 드라이버 |
+| GP4 / GP5 (물리 6 / 7번) | OLED SDA / SCL (SSD1309 기본, `oled ssd1306` 명령으로 변경) |
+| GP14 / GP15 (물리 19 / 20번) | 좌우 / 상하 서보 신호 |
+| GP17 (물리 22번) | 팬 드라이버 입력 (HIGH = ON) |
 
-OLED는 기본으로 **SSD1309 128×64, I2C**를 사용합니다. SSD1306 모듈이면 `pico/oled_status.py`의 `OLED_CONTROLLER`를 바꾸세요. I2C 주소는 `0x3C` 또는 `0x3D`를 자동으로 확인하며, 모듈이 SPI/I2C 겸용이면 모듈 사양에 맞춰 I2C 모드로 설정합니다. OLED 모듈의 SDA·SCL이 3.3V 로직과 호환되는지 확인하세요. [2.42인치 OLED 인터페이스 예시](https://www.waveshare.com/wiki/2.42inch_OLED_Module)
+서보와 팬은 별도 전원을 쓰고 GND를 공통으로 묶습니다. 자세한 내용은 가이드 3~4장에 있습니다.
 
-팬과 서보는 정격 전원으로 구동하세요. 팬은 드라이버를 사용하고, 서보는 위치 제어형을 사용합니다. 모터 전원은 Pico의 GPIO나 3V3 핀으로 공급하지 않습니다. 팬 입력이 LOW일 때 켜지는 드라이버는 `FAN_ACTIVE_LEVEL = 0`으로 설정합니다. [Pico 핀 배치](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008309-DS-1-Pico-R3-A4-Pinout.pdf)
+## 개발 PC에서 테스트
 
-## 설치 및 실행
+~~~sh
+cmake -S cpp -B cpp/build -G Ninja -DONNXRUNTIME_ROOT=<ONNX Runtime 경로>
+cmake --build cpp/build && cpp/build/h2wake_tests
+~~~
+
+## Python 버전 (예비용)
+
+C++ Pico 펌웨어는 Python Pi 앱(`main.py`)이 보내는 체크섬 없는 `H` 패킷도 받습니다. 그래서 Pi 쪽만 Python으로 돌릴 수 있습니다. 아래는 Python 버전의 원래 설명입니다.
+
 
 1. Pico H용 MicroPython에서 `pico/main.py`, `pico/servo_axis.py`, `pico/oled_status.py`를 **Pico 기기의 루트**에 복사하고 재시작합니다. 이전 `main.py`가 있으면 먼저 백업합니다. [MicroPython 설치](https://www.raspberrypi.com/documentation/microcontrollers/micropython.html)
 2. 기존 Pi 4B 설치에서는 이 패키지의 `main.py`와 `pico_tracking.py`를 `~/Downloads/H2WAKE`에 복사합니다. 이전 H2WAKE 미리보기 창에서 Q나 Esc로 웹캠을 해제합니다.

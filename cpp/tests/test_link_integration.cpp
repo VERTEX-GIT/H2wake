@@ -1,0 +1,119 @@
+// End to end without hardware: the Pi app's Monitor + PicoLink write real
+// bytes into the Pico firmware core (fake RP2040) and read its replies.
+#include <cstring>
+#include <deque>
+#include <string>
+
+#include "../pico/test_support/fake_hal.hpp"
+#include "check.hpp"
+#include "core.hpp"
+#include "pico_link.hpp"
+
+using namespace h2wake;
+using h2wake::pico::Firmware;
+using h2wake::pico::kFanActiveLevel;
+using h2wake::pico::testing::FakeHal;
+using h2wake::pico::testing::run_loop;
+
+namespace {
+
+// Pi serial port wired to the fake Pico UART (TX->RX both ways).
+class Wire : public SerialPort {
+public:
+    explicit Wire(FakeHal* hal) : hal_(hal) {}
+    long write(const char* d, size_t n) override {
+        hal_->uart_rx.insert(hal_->uart_rx.end(), d, d + n);
+        return long(n);
+    }
+    long read(char* buf, size_t cap) override {
+        size_t n = std::min(cap, hal_->uart_tx.size());
+        std::memcpy(buf, hal_->uart_tx.data(), n);
+        hal_->uart_tx.erase(0, n);
+        return long(n);
+    }
+    std::string last_error() const override { return ""; }
+
+private:
+    FakeHal* hal_;
+};
+
+struct Rig {
+    FakeHal hal;
+    Firmware fw{hal};
+    Rig() { fw.start(); }  // as main.cpp does after launching core1
+    bool wired = true;
+    PicoLink link{"/dev/serial0",
+                  [this](const std::string&, std::string* err) -> std::unique_ptr<SerialPort> {
+                      if (!wired) {
+                          *err = "unplugged";
+                          return nullptr;
+                      }
+                      return std::make_unique<Wire>(&hal);
+                  },
+                  [this] { return hal.now_ms() / 1000.0; }};
+    bool fan() const { return hal.fan_pin == kFanActiveLevel; }
+    // The Pi sends every ~33 ms (camera rate); the link rate-limits to 70 ms.
+    void stream(char code, bool face, uint32_t count, uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 33) {
+            link.send_state(code, face, 0.2, -0.1, count);
+            run_loop(fw, hal, 33);
+        }
+    }
+};
+
+}  // namespace
+
+TEST(e2e_drowsy_turns_fan_on_and_off) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);  // boot: servos attach
+    r.stream('A', true, 0, 500);
+    CHECK(!r.fan());
+    r.stream('D', true, 1, 300);
+    CHECK(r.fan());
+    r.stream('A', true, 1, 100);
+    CHECK(!r.fan());
+}
+
+TEST(e2e_pong_reports_protocol_3) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    r.stream('N', false, 0, 3000);  // pings go out every 2 s
+    r.link.poll();
+    CHECK(r.link.status() == PicoLink::Status::Ok);
+    CHECK_EQ(r.link.firmware(), std::string("3.1.0"));
+    CHECK_EQ(r.link.stats().rx_bad, 0L);
+}
+
+TEST(e2e_pi_stops_fan_goes_off) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    r.stream('D', true, 1, 300);
+    CHECK(r.fan());
+    r.link.send_state('S', false, 0, 0, 1, true);  // Monitor::stop()
+    run_loop(r.fw, r.hal, 50);
+    CHECK(!r.fan());
+}
+
+TEST(e2e_pi_crash_fan_off_within_link_timeout) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    r.stream('D', true, 1, 300);
+    CHECK(r.fan());
+    run_loop(r.fw, r.hal, 1100);  // Pi silent
+    CHECK(r.fan());               // still inside 1.2 s
+    run_loop(r.fw, r.hal, 200);
+    CHECK(!r.fan());
+}
+
+TEST(e2e_python_app_unframed_packets) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    for (int i = 0; i < 5; ++i) {  // pico_tracking.py on main
+        r.hal.send_raw("\nH D 120 -45 3\n");
+        run_loop(r.fw, r.hal, 70);
+    }
+    CHECK(r.fan());
+    r.hal.send_raw("\nH A 120 -45 3\n");
+    run_loop(r.fw, r.hal, 70);
+    CHECK(!r.fan());
+}
