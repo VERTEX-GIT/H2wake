@@ -9,3 +9,7 @@ set(H2WAKE_PICO_TEST_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/../pico/src/core.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../pico/src/oled.cpp
 )
+# Whole-system camera simulation (needs the Pi vision library and models).
+if(H2WAKE_BUILD_APP)
+  list(APPEND H2WAKE_PICO_TEST_SOURCES ${CMAKE_CURRENT_LIST_DIR}/test_e2e_camera_sim.cpp)
+endif()
