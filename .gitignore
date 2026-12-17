@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.setup/
+.venv/
+.inference/
+.env
+*.log
+face_landmarker.task
