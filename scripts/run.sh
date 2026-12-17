@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Start H2WAKE on the Pi 4B and restart it automatically after a crash.
 #
-#   scripts/run.sh                 # uses h2wake.conf
+#   scripts/run.sh                 # Python version, uses h2wake.conf
 #   scripts/run.sh --camera 1      # extra options are passed to main.py
+#   scripts/run.sh --cpp [...]     # C++ version (cpp/build/h2wake, scripts/install_cpp.sh)
 #
 # Exit with Q/Esc in the window (or Ctrl+C here): no restart.
 set -uo pipefail
@@ -17,6 +18,13 @@ if [[ -n "${VIRTUAL_ENV:-}" ]]; then
   echo "[run.sh] note: ignoring active virtualenv; using $PYTHON" >&2
 fi
 
+CMD=("$PYTHON" main.py)
+if [[ "${1:-}" == "--cpp" ]]; then
+  shift
+  [[ -x cpp/build/h2wake ]] || { echo "[run.sh] cpp/build/h2wake missing: run scripts/install_cpp.sh" >&2; exit 2; }
+  CMD=(cpp/build/h2wake)
+fi
+
 CHILD=0
 STOP=0
 on_signal() {
@@ -28,7 +36,7 @@ trap on_signal INT TERM
 RESTARTS=()
 while :; do
   echo "[run.sh] $(date '+%F %T') starting H2WAKE" | tee -a logs/run.log
-  "$PYTHON" main.py "$@" &
+  "${CMD[@]}" "$@" &
   CHILD=$!
   wait "$CHILD"
   CODE=$?

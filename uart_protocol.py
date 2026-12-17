@@ -9,7 +9,7 @@ that both sides agree.
 from __future__ import annotations
 
 PROTOCOL_VERSION = 2
-MAX_LINE_LENGTH = 80
+MAX_LINE_LENGTH = 256  # STAT/help/show replies exceed 128 chars
 PARTIAL_LINE_TIMEOUT = 0.05  # seconds
 
 
@@ -73,9 +73,10 @@ class LineReader:
 
     def feed(self, data: bytes, now: float) -> list[str]:
         lines = []
-        if (self.last_byte is not None and self.buffer
+        if (self.last_byte is not None and (self.buffer or self.corrupt)
                 and now - self.last_byte > self.partial_timeout):
             self.buffer = []
+            self.corrupt = False
             self.dropped += 1
         if data:
             self.last_byte = now

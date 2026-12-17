@@ -1,0 +1,265 @@
+// H2WAKE drowsiness monitor -- C++ version.
+//
+//   +------------------------------------------------------------------+
+//   |  RUNS ON THE RASPBERRY PI 4B.  Not the Pico firmware              |
+//   |  (that is cpp/pico -> h2wake_pico.uf2).  Start: scripts/run_cpp.sh |
+//   +------------------------------------------------------------------+
+//
+// Threads / cores (Pi 4B, 4 cores):
+//   core 0  capture      camera -> newest-frame slot (no queue)
+//   core 1  control      results -> drowsiness -> fan/servo outputs, UI
+//   core 2-3 inference   mirror + Face Landmarker (ONNX Runtime, 2 threads)
+//   (unpinned)           fan heartbeat thread (10 ms tick)
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <csignal>
+#include <cstdlib>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+#include <opencv2/highgui.hpp>
+
+#include "affinity.hpp"
+#include "camera.hpp"
+#include "config.hpp"
+#include "fan_signal.hpp"
+#include "inference.hpp"
+#include "log.hpp"
+#include "monitor.hpp"
+#include "pico_link.hpp"
+
+using namespace h2wake;
+
+namespace {
+
+constexpr int kWidth = 640, kHeight = 480;
+constexpr const char* kWindow = "H2WAKE";
+constexpr double kStatsInterval = 30.0;
+constexpr int kExitOk = 0, kExitError = 1, kExitConfig = 2;
+
+std::atomic<bool> g_stop{false};
+void on_signal(int) { g_stop = true; }
+
+double monotonic() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+bool exists(const std::string& p) {
+    struct stat st;
+    return ::stat(p.c_str(), &st) == 0;
+}
+
+// Repository root, from the executable location (cpp/build/h2wake).
+std::string repo_root(const char* argv0) {
+    char buf[PATH_MAX] = {};
+#if defined(__linux__)
+    ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+    std::string exe = n > 0 ? std::string(buf, n) : argv0;
+#elif defined(__APPLE__)
+    uint32_t size = sizeof buf;
+    std::string exe = _NSGetExecutablePath(buf, &size) == 0 ? buf : argv0;
+#else
+    std::string exe = argv0;
+#endif
+    char real[PATH_MAX];
+    if (::realpath(exe.c_str(), real)) exe = real;
+    std::string dir = exe.substr(0, exe.rfind('/'));
+    for (int up = 0; up < 3; ++up) {
+        if (exists(dir + "/cpp/models")) return dir;
+        dir = dir.substr(0, dir.rfind('/'));
+    }
+    return ".";
+}
+
+std::string resolve(const std::string& root, const std::string& path) {
+    return path.empty() || path[0] == '/' ? path : root + "/" + path;
+}
+
+class FanAdapter : public FanOut {
+public:
+    explicit FanAdapter(FanSignal& f) : f_(f) {}
+    void update(bool d) override { f_.update(d); }
+    bool beating() const override { return f_.beating(); }
+
+private:
+    FanSignal& f_;
+};
+
+class TrackAdapter : public TrackOut {
+public:
+    explicit TrackAdapter(PicoLink& l) : l_(l) {}
+    void send_target(double x, double y) override { l_.send_target(x, y); }
+    void send_no_face(bool force) override { l_.send_no_face(force); }
+    void poll() override { l_.poll(); }
+    std::string describe() const override { return l_.describe(); }
+
+private:
+    PicoLink& l_;
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string root = repo_root(argv[0]);
+    ParseResult parsed = parse_args(argc, argv, root + "/h2wake.conf");
+    if (parsed.help) {
+        std::fputs(usage(), stdout);
+        return kExitOk;
+    }
+    Settings s = parsed.settings;
+    if (s.model_dir == "models") s.model_dir = "cpp/models";
+    s.model_dir = resolve(root, s.model_dir);
+    s.log_dir = resolve(root, s.log_dir);
+    for (const auto& model : {"/face_detector.onnx", "/face_landmarks_detector.onnx"})
+        if (!exists(s.model_dir + model)) parsed.problems.push_back("model missing: " + s.model_dir + model);
+    if (!parsed.problems.empty()) {
+        for (const auto& p : parsed.problems) std::fprintf(stderr, "[H2WAKE] config error: %s\n", p.c_str());
+        return kExitConfig;
+    }
+
+    log::Level level;
+    log::parse_level(s.log_level, &level);
+    if (!log::init(level, s.log_dir)) std::fprintf(stderr, "[H2WAKE] file logging disabled (%s)\n", s.log_dir.c_str());
+    LOG_I("h2wake", "H2WAKE (C++) start: camera=%s pico_port=%s gpio=%s ear_threshold=%.2f drowsy_time=%.1fs "
+          "headless=%d threads=%d pin_cores=%d",
+          s.camera.c_str(), s.pico_port.empty() ? "-" : s.pico_port.c_str(),
+          s.gpio ? std::to_string(*s.gpio).c_str() : "-", s.ear_threshold, s.drowsy_time, s.headless,
+          s.threads, s.pin_cores);
+
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    std::signal(SIGPIPE, SIG_IGN);
+
+#if defined(__linux__)
+    if (!s.headless && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY")) {
+        LOG_E("h2wake", "No desktop display found. Run on the Pi desktop, or add --headless.");
+        return kExitError;
+    }
+#endif
+
+    CorePlan plan;
+    bool pin = s.pin_cores && cpu_count() >= 4;
+    if (!pin) plan = CorePlan{{}, {}, {}};
+    LOG_I("h2wake", "cores: capture=%s control=%s inference=%s (%d CPUs)", describe(plan.capture).c_str(),
+          describe(plan.control).c_str(), describe(plan.inference).c_str(), cpu_count());
+    pin_current_thread(plan.control, "h2w-control");
+
+    int exit_code = kExitOk;
+    try {
+        std::unique_ptr<FanSignal> fan;
+        std::unique_ptr<FanAdapter> fan_out;
+        if (s.gpio) {
+            fan = std::make_unique<FanSignal>(open_gpio_output(*s.gpio));
+            fan_out = std::make_unique<FanAdapter>(*fan);
+            LOG_I("h2wake.fan", "Fan heartbeat output on BCM GPIO%d", *s.gpio);
+        }
+        std::unique_ptr<PicoLink> link;
+        std::unique_ptr<TrackAdapter> track_out;
+        if (!s.pico_port.empty()) {
+            link = std::make_unique<PicoLink>(s.pico_port);
+            track_out = std::make_unique<TrackAdapter>(*link);
+        }
+        if (!fan && !link) LOG_I("h2wake", "Preview mode: no Pico output configured (set pico_port / gpio)");
+
+        CameraStream camera(s.camera, kWidth, kHeight, open_source, plan.capture);
+        FaceMeshOptions fm;
+        fm.model_dir = s.model_dir;
+        fm.threads = s.threads;
+        fm.spin = s.spin;
+        InferenceWorker worker(camera, [fm] { return std::make_unique<FaceMesh>(fm); }, kWidth, kHeight,
+                               plan.inference);
+        camera.start();
+        worker.start();
+
+        Monitor monitor(s, fan_out.get(), track_out.get());
+        if (!s.headless) cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
+        cv::Mat canvas(kHeight, kWidth, CV_8UC3);
+        InferenceOutput out;
+        uint64_t seq = 0;
+        double next_stats = monotonic() + kStatsInterval;
+        const double fatal_stall = std::max(10.0, 4 * s.inference_timeout);
+
+        while (!g_stop) {
+            double now = monotonic();
+            View view;
+            bool have_frame = worker.wait_output(seq, 0.25, &out);
+            if (have_frame) {
+                seq = out.seq;
+                view = monitor.on_output(out, now);
+            } else {
+                view = monitor.on_idle(now, camera.age(), camera.error(), worker.busy_for(), worker.ready(),
+                                       worker.error());
+                if (worker.busy_for() > fatal_stall) {
+                    LOG_E("h2wake", "Fatal: inference stuck for %.0fs; exiting so run_cpp.sh restarts",
+                          worker.busy_for());
+                    monitor.set_safe("inference stuck");
+                    if (link) link->send_no_face(true);
+                    fan.reset();
+                    log::shutdown();
+                    std::_Exit(kExitError);  // the stuck thread cannot be joined
+                }
+            }
+
+            if (!s.headless) {
+                std::string footer = std::string("AI ") + (worker.ready() ? "OK" : "RESTARTING");
+                if (link) footer += " | PICO " + link->describe();
+                if (fan) footer += fan->beating() ? " | FAN HB ON" : " | FAN HB off";
+                if (have_frame && out.ok) {
+                    draw(out.frame, view, monitor.fps(), footer, s.ear_threshold);
+                    cv::imshow(kWindow, out.frame);
+                } else if (view.status == Status::NoCamera || view.status == Status::AiError) {
+                    draw_message(canvas, view, footer);
+                    cv::imshow(kWindow, canvas);
+                }
+                int key = cv::waitKey(1) & 0xFF;
+                if (key == 'q' || key == 27) {
+                    LOG_I("h2wake", "Quit key pressed");
+                    break;
+                }
+                try {
+                    if (cv::getWindowProperty(kWindow, cv::WND_PROP_VISIBLE) < 1) {
+                        LOG_I("h2wake", "Window closed");
+                        break;
+                    }
+                } catch (const cv::Exception&) {
+                    break;
+                }
+            }
+
+            if (now >= next_stats) {
+                next_stats = now + kStatsInterval;
+                std::string pico;
+                if (link) {
+                    const auto& st = link->stats();
+                    pico = " pico=" + link->describe() + " sent=" + std::to_string(st.sent) +
+                           " uart_errors=" + std::to_string(st.errors) + " reconnects=" + std::to_string(st.reconnects);
+                }
+                LOG_I("h2wake", "STATS fps=%.1f infer_avg=%.0fms ai=%s ai_restarts=%d camera_reopens=%d "
+                      "drowsy_events=%d%s", monitor.fps(), worker.take_average_ms(),
+                      worker.ready() ? "OK" : "RESTARTING", worker.restarts(), camera.reopens(),
+                      monitor.drowsy_events(), pico.c_str());
+            }
+        }
+        if (g_stop) LOG_I("h2wake", "Signal received, stopping");
+        monitor.set_safe("shutdown");
+        if (link) link->send_no_face(true);
+        if (fan) fan->stop();
+        worker.stop();
+        camera.stop();
+        if (!s.headless) cv::destroyAllWindows();
+    } catch (const std::exception& e) {
+        LOG_E("h2wake", "Fatal: %s", e.what());
+        exit_code = kExitError;
+    }
+    LOG_I("h2wake", "Program terminated.");
+    log::shutdown();
+    return exit_code;
+}

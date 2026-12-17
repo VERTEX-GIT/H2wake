@@ -52,3 +52,17 @@ class CompatibilityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PiLineReaderTest(unittest.TestCase):
+    def test_long_status_line_is_kept(self):
+        reader = pi.LineReader()
+        line = "STAT " + "x" * 150
+        lines = reader.feed(pi.frame(line), 0.0)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(pi.unframe(lines[0]), line)
+
+    def test_stale_corrupt_line_does_not_eat_next_line(self):
+        reader = pi.LineReader()
+        reader.feed(b"T 1\x01", 0.0)
+        self.assertEqual(reader.feed(b"N\n", 1.0), ["N"])

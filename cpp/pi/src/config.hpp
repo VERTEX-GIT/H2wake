@@ -1,0 +1,41 @@
+// Settings: defaults < h2wake.conf ([h2wake] section, same file as the
+// Python app) < command-line options.
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace h2wake {
+
+struct Settings {
+    std::string camera = "auto";  // auto | csi | USB index
+    std::string pico_port;        // e.g. /dev/serial0; empty = no tracking
+    std::optional<int> gpio;      // fan heartbeat BCM pin
+    double ear_threshold = 0.20;
+    double drowsy_time = 1.5;
+    double inference_timeout = 3.0;
+    double camera_timeout = 2.0;
+    bool headless = false;
+    std::string log_dir = "logs";
+    std::string log_level = "INFO";
+    // C++ only
+    std::string model_dir = "models";
+    int threads = 2;              // ONNX Runtime threads (cores 2-3)
+    bool pin_cores = true;        // pin capture/control/inference to cores
+    bool spin = false;            // ORT busy-wait (lower latency, more CPU/heat)
+    std::string config_path = "h2wake.conf";
+};
+
+struct ParseResult {
+    Settings settings;
+    std::vector<std::string> problems;
+    bool help = false;
+};
+
+std::vector<std::string> load_ini(const std::string& path, Settings* s);
+std::vector<std::string> validate(const Settings& s);
+ParseResult parse_args(int argc, const char* const* argv, const std::string& default_config);
+const char* usage();
+
+}  // namespace h2wake

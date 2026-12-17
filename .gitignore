@@ -11,3 +11,8 @@ h2wake.conf
 logs/
 backup/
 camera_*.jpg
+# C++ build outputs and downloaded toolchains
+cpp/build/
+cpp/build-*/
+cpp/pico/build/
+cpp/third_party/

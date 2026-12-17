@@ -1,0 +1,339 @@
+// H2WAKE Pico H firmware -- RP2040 hardware layer and entry point.
+//
+//     +------------------------------------------------------------------+
+//     |  THIS RUNS ON THE PICO H (RP2040), NOT ON THE RASPBERRY PI 4B.   |
+//     |  Flash h2wake_pico.uf2 via BOOTSEL (RPI-RP2 drive).              |
+//     +------------------------------------------------------------------+
+//
+// core0: UART0 (GP0 TX / GP1 RX, 115200 8N1, RX interrupt -> ring buffer),
+//        USB CDC console, servo PWM (GP14 pan / GP15 tilt), controller,
+//        watchdog, flash calibration.
+// core1: fan safety loop at ~1 kHz from RAM: GP16 heartbeat -> GP17 fan.
+#include <cstring>
+
+#include "core.hpp"
+#include "hardware/clocks.h"
+#include "hardware/flash.h"
+#include "hardware/gpio.h"
+#include "hardware/irq.h"
+#include "hardware/pwm.h"
+#include "hardware/structs/timer.h"
+#include "hardware/sync.h"
+#include "hardware/uart.h"
+#include "hardware/watchdog.h"
+#include "pico/bootrom.h"
+#include "pico/flash.h"
+#include "pico/multicore.h"
+#include "pico/stdlib.h"
+
+using namespace h2wake::pico;
+
+namespace {
+
+constexpr uint32_t kFanOffLevel = kFanActiveLevel ? 0u : 1u;
+constexpr uint32_t kCalFlashOffset = PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE;
+constexpr uint32_t kPwmWrap = 19999;  // 1 us ticks -> 20 ms (50 Hz)
+static_assert(kServoPwmHz == 50, "kPwmWrap assumes 50 Hz");
+
+FanShared g_fan;
+
+// ---------------------------------------------------------------------
+// core1: fan safety loop (RAM only, no flash, no UART)
+// ---------------------------------------------------------------------
+
+void __not_in_flash_func(fan_off_now)() {
+    if (kFanOffLevel) {
+        sio_hw->gpio_set = 1u << kFanGpio;
+    } else {
+        sio_hw->gpio_clr = 1u << kFanGpio;
+    }
+}
+
+void __not_in_flash_func(core1_main)() {
+    // Lets flash_safe_execute() on core0 park this core while flash is written.
+    multicore_lockout_victim_init();
+
+    // Own millisecond clock from the raw 1 MHz timer (wraps cleanly at 2^32 ms).
+    uint32_t last_us = timer_hw->timerawl;
+    uint32_t now_ms = 0;
+    uint32_t acc_us = 0;
+    FanTask task((sio_hw->gpio_in >> kFanSignalGpio) & 1u, now_ms);
+
+    for (;;) {
+        uint32_t us = timer_hw->timerawl;
+        acc_us += us - last_us;
+        last_us = us;
+        while (acc_us >= 1000) {
+            acc_us -= 1000;
+            ++now_ms;
+        }
+        int level = static_cast<int>((sio_hw->gpio_in >> kFanSignalGpio) & 1u);
+        bool on = task.step(level, now_ms, g_fan);
+        if (on) {
+            if (kFanActiveLevel) sio_hw->gpio_set = 1u << kFanGpio;
+            else sio_hw->gpio_clr = 1u << kFanGpio;
+        } else {
+            fan_off_now();
+        }
+        // ~1 kHz; spin on the timer (no flash-resident sleep helpers).
+        uint32_t start = timer_hw->timerawl;
+        while (timer_hw->timerawl - start < 1000) {
+            __asm volatile("nop");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// UART0 RX: interrupt -> single-producer/single-consumer ring
+// ---------------------------------------------------------------------
+
+constexpr uint32_t kRxRingSize = 1024;  // power of two
+uint8_t g_rx_ring[kRxRingSize];
+volatile uint32_t g_rx_head = 0;  // written by the IRQ
+volatile uint32_t g_rx_tail = 0;  // written by core0 main loop
+volatile uint32_t g_rx_error = 0;
+
+void __not_in_flash_func(uart_rx_irq)() {
+    while (uart_is_readable(uart0)) {
+        uint32_t dr = uart_get_hw(uart0)->dr;
+        uint8_t byte = static_cast<uint8_t>(dr & 0xFF);
+        if (dr & 0xF00u) {  // framing / parity / break / overrun
+            g_rx_error = 1;
+            byte = 0xFF;  // poisons the current line, LineReader drops it
+        }
+        uint32_t head = g_rx_head;
+        if (head - g_rx_tail >= kRxRingSize) {
+            g_rx_error = 1;  // ring full: byte lost
+            continue;
+        }
+        g_rx_ring[head & (kRxRingSize - 1)] = byte;
+        __dmb();
+        g_rx_head = head + 1;
+    }
+}
+
+void uart_setup() {
+    irq_set_enabled(UART0_IRQ, false);
+    uart_init(uart0, kUartBaud);
+    uart_set_format(uart0, 8, 1, UART_PARITY_NONE);
+    uart_set_hw_flow(uart0, false, false);
+    uart_set_fifo_enabled(uart0, true);
+    gpio_set_function(kUartTxGpio, GPIO_FUNC_UART);
+    gpio_set_function(kUartRxGpio, GPIO_FUNC_UART);
+    gpio_pull_up(kUartRxGpio);  // idle-high if the Pi wire is unplugged (no break storm)
+    g_rx_tail = g_rx_head;
+    g_rx_error = 0;
+    irq_set_exclusive_handler(UART0_IRQ, uart_rx_irq);
+    irq_set_enabled(UART0_IRQ, true);
+    uart_set_irqs_enabled(uart0, true, false);
+}
+
+// ---------------------------------------------------------------------
+// Flash calibration sector
+// ---------------------------------------------------------------------
+
+struct FlashJob {
+    bool erase_only;
+    uint8_t page[FLASH_PAGE_SIZE];
+};
+
+void __not_in_flash_func(flash_job)(void* param) {
+    auto* job = static_cast<FlashJob*>(param);
+    flash_range_erase(kCalFlashOffset, FLASH_SECTOR_SIZE);
+    if (!job->erase_only) flash_range_program(kCalFlashOffset, job->page, FLASH_PAGE_SIZE);
+}
+
+// ---------------------------------------------------------------------
+// Servo PWM: 1 us resolution, 50 Hz
+// ---------------------------------------------------------------------
+
+bool g_servo_attached[30];
+
+void servo_pin_release(int gpio) {
+    // Output LOW = no pulses = servo limp, and no floating input.
+    gpio_init(gpio);
+    gpio_put(gpio, false);
+    gpio_set_dir(gpio, GPIO_OUT);
+}
+
+class PicoHal final : public Hal {
+public:
+    uint32_t now_ms() override { return to_ms_since_boot(get_absolute_time()); }
+    void sleep_ms(uint32_t ms) override { ::sleep_ms(ms); }
+
+    void fan_init_off() override {
+        // main() already did this before anything else; repeating is harmless.
+        gpio_put(kFanGpio, kFanOffLevel);
+        gpio_set_dir(kFanGpio, GPIO_OUT);
+    }
+    void fan_force(int32_t duration_ms) override { fan_request_force(g_fan, duration_ms); }
+    void fan_kill() override {
+        g_fan.kill = 1;
+        __dmb();
+        fan_off_now();
+    }
+    bool fan_on() override { return g_fan.on != 0; }
+    int fan_signal() override { return gpio_get(kFanSignalGpio) ? 1 : 0; }
+    uint32_t core1_alive() override { return g_fan.alive; }
+
+    int uart_read(uint8_t* buf, size_t cap) override {
+        if (g_rx_error) {
+            g_rx_error = 0;
+            return -1;
+        }
+        size_t n = 0;
+        uint32_t tail = g_rx_tail;
+        uint32_t head = g_rx_head;
+        __dmb();
+        while (tail != head && n < cap) buf[n++] = g_rx_ring[tail++ & (kRxRingSize - 1)];
+        g_rx_tail = tail;
+        return static_cast<int>(n);
+    }
+    void uart_write(const char* data, size_t len) override {
+        uart_write_blocking(uart0, reinterpret_cast<const uint8_t*>(data), len);
+    }
+    void uart_reinit() override {
+        uart_deinit(uart0);
+        uart_setup();
+    }
+
+    int usb_read(uint8_t* buf, size_t cap) override {
+        size_t n = 0;
+        while (n < cap) {
+            int ch = stdio_getchar_timeout_us(0);
+            if (ch < 0) break;
+            buf[n++] = static_cast<uint8_t>(ch);
+        }
+        return static_cast<int>(n);
+    }
+    void usb_write(const char* data, size_t len) override {
+        if (stdio_usb_connected()) stdio_put_string(data, static_cast<int>(len), false, true);
+    }
+
+    void servo_attach(int gpio, uint32_t pulse_us) override {
+        uint slice = pwm_gpio_to_slice_num(gpio);
+        uint chan = pwm_gpio_to_channel(gpio);
+        bool slice_running = false;
+        for (int other = 0; other < 30; ++other) {
+            if (other != gpio && g_servo_attached[other] && pwm_gpio_to_slice_num(other) == slice) {
+                slice_running = true;
+            }
+        }
+        if (!slice_running) {
+            pwm_config cfg = pwm_get_default_config();
+            pwm_config_set_clkdiv(&cfg, static_cast<float>(clock_get_hz(clk_sys)) / 1e6f);
+            pwm_config_set_wrap(&cfg, kPwmWrap);
+            pwm_init(slice, &cfg, false);
+            pwm_set_chan_level(slice, chan ^ 1u, 0);  // sibling channel silent
+        }
+        pwm_set_chan_level(slice, chan, static_cast<uint16_t>(pulse_us));
+        gpio_set_function(gpio, GPIO_FUNC_PWM);
+        if (!slice_running) pwm_set_enabled(slice, true);
+        g_servo_attached[gpio] = true;
+    }
+    void servo_write(int gpio, uint32_t pulse_us) override {
+        if (!g_servo_attached[gpio]) return;
+        pwm_set_gpio_level(gpio, static_cast<uint16_t>(pulse_us));
+    }
+    void servo_detach(int gpio) override {
+        uint slice = pwm_gpio_to_slice_num(gpio);
+        pwm_set_gpio_level(gpio, 0);
+        servo_pin_release(gpio);
+        g_servo_attached[gpio] = false;
+        bool other = false;
+        for (int g = 0; g < 30; ++g) {
+            if (g_servo_attached[g] && pwm_gpio_to_slice_num(g) == slice) other = true;
+        }
+        if (!other) pwm_set_enabled(slice, false);
+    }
+
+    void watchdog_enable(uint32_t timeout_ms) override { ::watchdog_enable(timeout_ms, true); }
+    void watchdog_feed() override { watchdog_update(); }
+    bool watchdog_caused_reboot() override { return ::watchdog_caused_reboot(); }
+
+    bool storage_read(uint8_t* buf, size_t len) override {
+        std::memcpy(buf, reinterpret_cast<const void*>(XIP_BASE + kCalFlashOffset), len);
+        return true;
+    }
+    bool storage_write(const uint8_t* data, size_t len) override {
+        if (len > FLASH_PAGE_SIZE) return false;
+        static FlashJob job;
+        job.erase_only = false;
+        std::memset(job.page, 0xFF, sizeof(job.page));
+        std::memcpy(job.page, data, len);
+        if (flash_safe_execute(flash_job, &job, 200) != PICO_OK) return false;
+        return std::memcmp(reinterpret_cast<const void*>(XIP_BASE + kCalFlashOffset), data, len) == 0;
+    }
+    bool storage_erase() override {
+        static FlashJob job;
+        job.erase_only = true;
+        return flash_safe_execute(flash_job, &job, 200) == PICO_OK;
+    }
+
+    void reboot_bootsel() override {
+        flush();
+        reset_usb_boot(0, 0);
+    }
+    void reset() override {
+        flush();
+        watchdog_reboot(0, 0, 0);
+        for (;;) tight_loop_contents();
+    }
+
+private:
+    static void flush() {
+        uart_tx_wait_blocking(uart0);
+        stdio_flush();
+        ::sleep_ms(50);  // let USB CDC drain
+    }
+};
+
+void release_all_outputs() {
+    fan_off_now();
+    servo_pin_release(14);
+    servo_pin_release(15);
+}
+
+}  // namespace
+
+// Any fault (also panic(): its breakpoint faults without a debugger) on
+// either core: fan off for good, servos limp, reset after kRestartDelayMs.
+extern "C" void __not_in_flash_func(isr_hardfault)() {
+    g_fan.kill = 1;
+    fan_off_now();
+    sio_hw->gpio_clr = (1u << 14) | (1u << 15);
+    // Servo pins back to SIO (LOW): direct register write, no flash code.
+    io_bank0_hw->io[14].ctrl = GPIO_FUNC_SIO;
+    io_bank0_hw->io[15].ctrl = GPIO_FUNC_SIO;
+    sio_hw->gpio_oe_set = (1u << 14) | (1u << 15) | (1u << kFanGpio);
+    // Reboot via the watchdog after kRestartDelayMs (logged at the next boot as
+    // "previous reset was caused by the watchdog").
+    ::watchdog_enable(kRestartDelayMs, false);
+    for (;;) fan_off_now();
+}
+
+int main() {
+    // 1) Fan output OFF before anything else (stdio, clocks for USB, ...).
+    gpio_init(kFanGpio);
+    gpio_put(kFanGpio, kFanOffLevel);
+    gpio_set_dir(kFanGpio, GPIO_OUT);
+    gpio_init(kFanSignalGpio);
+    gpio_set_dir(kFanSignalGpio, GPIO_IN);
+    gpio_pull_down(kFanSignalGpio);
+    // Servo pins LOW until the staggered attach.
+    servo_pin_release(14);
+    servo_pin_release(15);
+
+    // 2) Fan safety loop on core1, independent of everything below.
+    multicore_launch_core1(core1_main);
+
+    // 3) Consoles.
+    stdio_init_all();  // USB CDC only (stdio UART disabled in CMake)
+    uart_setup();
+
+    static PicoHal hal;
+    static Firmware firmware(hal);
+    firmware.run();  // never returns
+    release_all_outputs();
+    return 0;
+}

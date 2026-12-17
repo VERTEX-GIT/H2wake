@@ -21,6 +21,21 @@ python3 tools/check_env.py --ai         # 사전 점검
 scripts/run.sh                          # 실행 (오류 시 자동 재시작, Q로 종료)
 ```
 
+## C++ 버전 (`cpp/`)
+
+같은 기능을 C++로 옮긴 버전입니다. UART 프로토콜이 같아 Python 버전과 섞어 써도 됩니다.
+
+- Pico: `h2wake_pico.uf2` (core0 서보·UART, core1 팬 감시, 워치독)
+- Pi: `cpp/build/h2wake` (core0 캡처 · core1 제어 · core2-3 ONNX Runtime 추론)
+
+```bash
+scripts/install_cpp.sh --with-pico   # 빌드 + 자체 테스트
+scripts/pico_flash_cpp.sh            # Pico 백업 후 플래시 (확인 질문 있음)
+scripts/run.sh --cpp
+```
+
+자세한 내용: [docs/DEPLOYMENT_GUIDE_CPP.md](docs/DEPLOYMENT_GUIDE_CPP.md)
+
 ## 배선 요약
 
 | Pi 4B | Pico H | 용도 |
