@@ -1,60 +1,62 @@
-# H2WAKE 얼굴 추적 · Pi 4B + Pico H
+# H2WAKE · Pi 4B + Pico H 듀얼코어
 
-카메라가 서보와 함께 움직이는 2축 거치대용입니다. Pi 4B가 얼굴 중심 좌표를 GPIO UART로 보내면 Pico H가 좌우·상하 위치 서보를 움직입니다. 중앙 근처에서는 움직임을 멈추고, 좌표가 끊기면 Pico와 서보에 전원이 공급되는 동안 마지막 각도를 유지합니다.
+Pi 4B에서 USB/CSI 카메라의 얼굴과 눈을 감지합니다. 양쪽 눈이 연속 1.5초 이상 감기면 졸음 상태를 켜고 횟수를 한 번 증가시킵니다. 얼굴 위치, 감지 상태, 누적 횟수는 UART 한 링크로 전송합니다.
 
-## 배선
+| Pico H 작업 | 담당 |
+| --- | --- |
+| 코어 0 | UART 수신, 팬 출력, 좌우·상하 서보 제어 |
+| 코어 1 | I2C OLED 구동 및 상태 표시 |
 
-두 보드와 서보의 전원을 끄고 **3.3V UART**로 배선합니다.
+OLED는 잠금으로 보호한 상태 값만 읽습니다. OLED가 없거나 I2C 통신에 실패해도 코어 0은 제어를 계속합니다. 두 코어는 하나의 RP2040에 있고 메모리와 MicroPython 런타임을 공유합니다. [MicroPython RP2 듀얼코어 예제](https://github.com/micropython/micropython/blob/master/examples/rp2/pio_uart_rx.py)
+
+OLED에는 `UART: WAIT / ONLINE / LOST`, 눈 감김 판정, `FAN`, `TRACK`, `DROWSY` 누적 횟수가 표시됩니다. 횟수는 **Pi에서 H2WAKE를 실행한 시점부터** 셉니다. 같은 상태가 여러 패킷으로 들어와도 중복 집계하지 않습니다. 약 1.2초 동안 유효한 UART 패킷이 없으면 팬은 꺼지고 서보는 마지막 위치를 유지합니다.
+
+## 연결
+
+두 보드와 서보 전원을 끈 뒤 배선하세요.
 
 | Pi 4B | Pico H |
 | --- | --- |
-| GPIO14 TX (물리 8번) | GP1 RX (물리 2번) |
-| GPIO15 RX (물리 10번) | GP0 TX (물리 1번) |
+| BCM GPIO14 TX (물리 8번) | GP1 RX (물리 2번) |
 | GND (물리 9번) | GND (물리 3번) |
 
-카메라 추적 좌표는 Pi에서 Pico 방향으로만 보냅니다. Pico의 GP0 TX에서 Pi의 GPIO15 RX로 가는 선은 현재 코드에서는 선택입니다. 두 보드에 각자 전원이 공급되도록 하고 UART에 전원선을 연결하지 마세요. [Raspberry Pi 공식 UART 배선](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf#page=11)
+현재 프로토콜은 Pi 4B에서 Pico H로 좌표와 상태를 보냅니다. 리턴 선이 필요한 확장을 할 때는 Pico GP0 TX(물리 1번)를 Pi GPIO15 RX(물리 10번)에 연결할 수 있습니다. UART는 3.3V 신호, 115200 baud, 8N1을 사용합니다. [Raspberry Pi 공식 UART 배선](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf#page=11)
 
-| Pico H | 연결 |
+| Pico H | 주변 장치 |
 | --- | --- |
-| GP14 (물리 19번) | 좌우 서보 신호 |
-| GP15 (물리 20번) | 상하 서보 신호 |
-| GND (예: 물리 18번) | 서보 외부 전원의 GND |
-| GP16 (물리 21번), GP17 (물리 22번) | 기존 팬 신호 입력과 팬 드라이버 출력 |
+| GP4 (물리 6번) | OLED SDA |
+| GP5 (물리 7번) | OLED SCL |
+| GND (예: 물리 8번) | OLED GND 및 주변 장치의 신호 기준 GND |
+| 3V3(OUT), 물리 36번 | 3.3V 전원을 지원하는 OLED의 VCC |
+| GP14 (물리 19번) | 좌우 서보 PWM |
+| GP15 (물리 20번) | 상하 서보 PWM |
+| GP17 (물리 22번) | 3.3V 제어 입력을 지원하는 팬 드라이버 |
 
-두 서보는 3.3V PWM 신호를 받아들이는 위치 제어용 서보를 기준으로 합니다. 서보에는 정격에 맞는 별도 전원을 사용하고, 서보 전원선을 Pico의 3V3 핀에 연결하지 마세요. [Pico 핀 배치](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008309-DS-1-Pico-R3-A4-Pinout.pdf) · [MicroPython PWM 문서](https://docs.micropython.org/en/latest/library/machine.PWM.html)
+OLED는 기본으로 **SSD1309 128×64, I2C**를 사용합니다. SSD1306 모듈이면 `pico/oled_status.py`의 `OLED_CONTROLLER`를 바꾸세요. I2C 주소는 `0x3C` 또는 `0x3D`를 자동으로 확인하며, 모듈이 SPI/I2C 겸용이면 모듈 사양에 맞춰 I2C 모드로 설정합니다. OLED 모듈의 SDA·SCL이 3.3V 로직과 호환되는지 확인하세요. [2.42인치 OLED 인터페이스 예시](https://www.waveshare.com/wiki/2.42inch_OLED_Module)
 
-## Pico H에 업로드
+팬과 서보는 정격 전원으로 구동하세요. 팬은 드라이버를 사용하고, 서보는 위치 제어형을 사용합니다. 모터 전원은 Pico의 GPIO나 3V3 핀으로 공급하지 않습니다. 팬 입력이 LOW일 때 켜지는 드라이버는 `FAN_ACTIVE_LEVEL = 0`으로 설정합니다. [Pico 핀 배치](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008309-DS-1-Pico-R3-A4-Pinout.pdf)
 
-Pico용 MicroPython이 설치된 상태에서 USB 데이터 케이블과 Thonny를 사용해 `pico/main.py`를 Pico에 `main.py` 이름으로 저장합니다. 기존 코드가 있으면 먼저 백업하세요. Pico는 재시작하면 새 코드를 실행합니다. [Pico MicroPython 설치](https://www.raspberrypi.com/documentation/microcontrollers/micropython.html)
+## 설치 및 실행
 
-## Pi 4B에서 실행
+1. Pico H용 MicroPython에서 `pico/main.py`, `pico/servo_axis.py`, `pico/oled_status.py`를 **Pico 기기의 루트**에 복사하고 재시작합니다. 이전 `main.py`가 있으면 먼저 백업합니다. [MicroPython 설치](https://www.raspberrypi.com/documentation/microcontrollers/micropython.html)
+2. 기존 Pi 4B 설치에서는 이 패키지의 `main.py`와 `pico_tracking.py`를 `~/Downloads/H2WAKE`에 복사합니다. 이전 H2WAKE 미리보기 창에서 Q나 Esc로 웹캠을 해제합니다.
+3. `raspi-config`의 시리얼 로그인 셸은 끄고 시리얼 하드웨어는 켠 뒤 재부팅합니다. 최신 Pico 펌웨어는 팬 및 서보 명령을 모두 UART에서 받으므로 이전 팬 신호선 GP16은 필요하지 않습니다. [Raspberry Pi OS 시리얼 설정](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-serial-port)
 
-1. `sudo raspi-config`의 **Interface Options → Serial Port**에서 로그인 셸은 **No**, 시리얼 하드웨어는 **Yes**를 선택하고 재부팅합니다. [Raspberry Pi OS 시리얼 설정](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-serial-port)
-2. 이 패키지의 `main.py`와 `pico_tracking.py`를 기존 `~/Downloads/H2WAKE`에 복사합니다. 이전 USB 버전을 복사한 적이 있다면 Pico와 Pi 양쪽 모두 이 버전을 사용하세요.
-3. Pi에서 실행 중인 H2WAKE를 Q 또는 Esc로 종료하고, 터미널에서 아래 명령을 실행합니다.
-
-```sh
+~~~sh
 cd ~/Downloads/H2WAKE
-ls -l /dev/serial0
 python3 main.py --camera 0 --pico-port /dev/serial0
-```
+~~~
 
-두 보드의 UART는 115200 baud, 8N1을 사용합니다. `serial` 모듈이 없는 Pi에서는 `sudo apt install python3-serial`로 설치합니다. 기존 팬 배선도 연결했다면 실행 명령 끝에 `--gpio 17`을 붙이세요.
+Pi 카메라 모듈은 `--camera csi`, USB 카메라는 해당 장치 번호를 사용합니다. 처음 설치하는 Pi 4B에서는 Raspberry Pi OS 64비트의 시스템 카메라 모듈과 Python 3.12 추론 환경을 준비합니다. 아래 명령은 이 패키지를 푼 디렉터리에서 실행합니다.
 
-## 조립 후 첫 시험
-
-서보는 첫 얼굴 좌표를 받을 때 중앙으로 이동합니다. 거치대가 걸리지 않는 자세에서 시작하세요. 기본 이동 범위는 좌우 60~120도, 상하 65~115도입니다. 얼굴에서 멀어지는 축은 Pico 코드에서 `PAN_DIRECTION` 또는 `TILT_DIRECTION`을 `-1`로 바꿔 다시 저장하세요. `PAN_LIMITS`와 `TILT_LIMITS`는 각각 최소·중앙·최대 각도이고, 기본 PWM은 50Hz와 명목 1.0~2.0ms 펄스입니다. 실제 회전 범위와 펄스 폭은 서보 사양과 거치대에 맞추세요.
-
-## 처음 설치하는 Pi 4B
-
-Raspberry Pi OS 64비트에서 카메라와 GPIO는 시스템 Python으로 실행합니다. Face Landmarker는 Pi 4B에서 추론을 확인한 MediaPipe 0.10.18을 Python 3.12 환경에서 실행합니다. [MediaPipe ARM64 호환성 안내](https://developers.google.com/edge/mediapipe/solutions/build_python)
-
-```sh
+~~~sh
 sudo apt install python3-venv python3-opencv python3-numpy python3-gpiozero python3-lgpio python3-picamera2 python3-serial
 python3 -m venv .setup
 .setup/bin/python -m pip install uv
 .setup/bin/uv venv --python 3.12 .inference
 .setup/bin/uv pip install --python .inference/bin/python --only-binary=:all: -r requirements.txt
-```
+~~~
 
-명령은 저장소를 내려받은 디렉터리에서 실행합니다. 첫 실행에는 인터넷 연결이 필요합니다. H2WAKE가 Google의 MediaPipe 모델 저장소에서 `face_landmarker.task`를 받아 프로젝트 폴더에 저장합니다.
+서보 거치대가 움직일 공간을 확인한 뒤 처음 얼굴을 보여주세요. 서보는 첫 좌표를 받을 때 중앙에서 시작합니다. 카메라가 얼굴에서 멀어지는 쪽으로 움직이면 해당 축의 `PAN_DIRECTION` 또는 `TILT_DIRECTION` 부호를 바꾸세요. 물리적 한계에 맞게 `PAN_LIMITS`와 `TILT_LIMITS`를 설정합니다.
+
+첫 실행에는 인터넷 연결이 필요합니다. H2WAKE가 공식 MediaPipe 모델을 내려받습니다.

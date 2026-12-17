@@ -162,6 +162,7 @@ def monitor(camera_selection, pico_signal, tracker):
     cap = open_camera(camera_selection)
     closed_since = None
     warning_active = False
+    episodes = 0
 
     previous_time = time.monotonic()
     previous_timestamp = -1
@@ -214,6 +215,7 @@ def monitor(camera_selection, pico_signal, tracker):
                 previous_time = current_time
 
                 status = "NO FACE"
+                face_position = None
                 color = (160, 160, 160)
 
                 closed_duration = 0.0
@@ -308,11 +310,8 @@ def monitor(camera_selection, pico_signal, tracker):
                     x2 = min(width - 1, x2)
                     y2 = min(height - 1, y2)
 
-                    if tracker is not None:
-                        # The preview is mirrored; the camera's pan direction is not.
-                        x_error = 1.0 - (x1 + x2) / width
-                        y_error = (y1 + y2) / height - 1.0
-                        tracker.send(x_error, y_error)
+                    # Undo the display mirror for the physical pan coordinate.
+                    face_position = (1.0 - (x1 + x2) / width, (y1 + y2) / height - 1.0)
 
                     cv2.rectangle(
                         frame,
@@ -329,8 +328,12 @@ def monitor(camera_selection, pico_signal, tracker):
                 if pico_signal is not None:
                     pico_signal.update(drowsy)
                 if drowsy != warning_active:
+                    if drowsy:
+                        episodes += 1
                     warning_active = drowsy
                     print(f"[H2WAKE] DROWSY {'ON' if drowsy else 'OFF'}", flush=True)
+                if tracker is not None:
+                    tracker.send(status, face_position, episodes)
 
                 left_text = (
                     f"{left_ear:.3f}"
@@ -384,6 +387,8 @@ def monitor(camera_selection, pico_signal, tracker):
 
     finally:
         try:
+            if tracker is not None:
+                tracker.send("STOPPED", None, episodes)
             if pico_signal is not None:
                 pico_signal.stop()
         finally:
