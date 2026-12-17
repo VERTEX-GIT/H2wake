@@ -1,0 +1,36 @@
+# H2WAKE 설정 파일 (Raspberry Pi 4B용)
+# scripts/install.sh 가 이 파일을 h2wake.conf 로 복사합니다. h2wake.conf 를 수정하세요.
+# 명령줄 옵션(--camera 1 등)을 주면 이 파일보다 우선합니다.
+
+[h2wake]
+# 카메라: auto(CSI가 있으면 CSI, 없으면 USB 0번) / csi / USB 번호(0, 1, ...)
+camera = auto
+
+# Pico H UART 장치. 비워 두면 얼굴 추적(서보)을 사용하지 않습니다.
+pico_port = /dev/serial0
+
+# 팬 heartbeat를 내보낼 Pi GPIO 번호(BCM). 17 = 물리 11번 핀. 비우면 팬 미사용.
+gpio = 17
+
+# 눈 감김 판정: EAR이 이 값보다 작으면 감은 것으로 봅니다. (0.05 ~ 0.5)
+ear_threshold = 0.20
+
+# 두 눈을 이 시간(초) 이상 감고 있으면 DROWSY(졸음) → 팬 작동. (0.2 ~ 10)
+drowsy_time = 1.5
+
+# AI 추론 1프레임 대기 한도(초). 넘으면 추론 프로세스를 재시작합니다.
+inference_timeout = 3.0
+# AI 추론 프로세스 시작(모델 로딩) 대기 한도(초)
+inference_start_timeout = 90
+
+# 카메라 프레임이 이 시간(초) 동안 없으면 안전 상태로 전환합니다.
+camera_timeout = 2.0
+
+# true 이면 화면 창 없이 실행(로그만). 모니터가 없을 때 사용.
+headless = false
+
+# 모델 파일이 없을 때 실행 중 인터넷에서 받을지 여부
+allow_download = true
+
+log_dir = logs
+log_level = INFO

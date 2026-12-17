@@ -6,3 +6,8 @@ __pycache__/
 .env
 *.log
 face_landmarker.task
+*.download
+h2wake.conf
+logs/
+backup/
+camera_*.jpg
