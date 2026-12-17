@@ -58,6 +58,8 @@ std::string apply(Settings* s, const std::string& key, const std::string& value)
         if (!to_double(value, &s->ear_threshold)) return bad("not a number");
     } else if (key == "drowsy_time") {
         if (!to_double(value, &s->drowsy_time)) return bad("not a number");
+    } else if (key == "fan_aim_offset") {
+        if (!to_double(value, &s->fan_aim_offset)) return bad("not a number");
     } else if (key == "inference_timeout") {
         if (!to_double(value, &s->inference_timeout)) return bad("not a number");
     } else if (key == "camera_timeout") {
@@ -126,6 +128,7 @@ std::vector<std::string> validate(const Settings& s) {
         p.push_back("camera must be auto, csi or a USB camera index (0, 1, ...)");
     if (!(s.ear_threshold >= 0.05 && s.ear_threshold <= 0.5)) p.push_back("ear_threshold must be between 0.05 and 0.5");
     if (!(s.drowsy_time >= 0.2 && s.drowsy_time <= 10)) p.push_back("drowsy_time must be between 0.2 and 10 seconds");
+    if (!(s.fan_aim_offset >= 0 && s.fan_aim_offset <= 300)) p.push_back("fan_aim_offset must be between 0 and 300 mm");
     if (!(s.inference_timeout >= 0.5 && s.inference_timeout <= 30))
         p.push_back("inference_timeout must be between 0.5 and 30 seconds");
     if (!(s.camera_timeout >= 0.5 && s.camera_timeout <= 30))
@@ -143,6 +146,7 @@ const char* usage() {
            "  --pico-port DEV        Pico UART (Pi 4B: /dev/serial0)\n"
            "  --ear-threshold X      EAR below this = eye closed (0.05..0.5)\n"
            "  --drowsy-time S        seconds with both eyes closed before DROWSY\n"
+           "  --fan-aim-offset MM    camera height above the fan axis (0 = centre the face)\n"
            "  --inference-timeout S  max seconds for one inference\n"
            "  --headless             no preview window\n"
            "  --model-dir DIR        directory with the .onnx models\n"

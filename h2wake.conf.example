@@ -14,6 +14,9 @@ ear_threshold = 0.20
 
 # 두 눈을 이 시간(초) 이상 감고 있으면 DROWSY(졸음) → Pico가 팬을 켭니다. (0.2 ~ 10)
 drowsy_time = 1.5
+# Camera height above the fan axis in mm; 0 = centre the face in the image.
+# 115 (this build) aims the airflow at the face instead of the chin.
+fan_aim_offset = 0
 
 # AI 추론 1프레임 대기 한도(초). 넘으면 안전 상태(팬 OFF)로 전환합니다.
 inference_timeout = 3.0

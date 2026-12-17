@@ -13,6 +13,10 @@ struct Settings {
     std::string pico_port;        // e.g. /dev/serial0; empty = no tracking
     double ear_threshold = 0.20;
     double drowsy_time = 1.5;
+    // Height of the camera above the fan axis (mm; the build: ~115).  The head
+    // is then aimed so the fan axis, not the camera, points at the face.
+    // 0 = centre the face in the image (original behaviour).
+    double fan_aim_offset = 0;
     double inference_timeout = 3.0;
     double camera_timeout = 2.0;
     bool headless = false;

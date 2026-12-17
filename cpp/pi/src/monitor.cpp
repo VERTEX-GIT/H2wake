@@ -9,6 +9,8 @@
 
 namespace h2wake {
 
+constexpr double kFaceWidthMm = 145;  // landmark span cheek to cheek, adult
+
 char state_code(Status s) {
     switch (s) {
         case Status::InvalidEar: return 'I';
@@ -93,6 +95,11 @@ View Monitor::on_output(const InferenceOutput& out, double now) {
         // The frame is mirrored; the camera's pan direction is not.
         x_error = 1.0 - double(x1 + x2) / w;
         y_error = double(y1 + y2) / h - 1.0;
+        // The camera sits fan_aim_offset mm above the fan axis.  Keep the face
+        // that far below the image centre so the airflow hits the face: at the
+        // face's distance the offset spans offset * face_px / face_mm pixels.
+        if (settings_.fan_aim_offset > 0 && x2 > x1)
+            y_error -= (settings_.fan_aim_offset * (x2 - x1) / kFaceWidthMm) / (h / 2.0);
     } else {
         a = detector_.no_face(now);
     }
