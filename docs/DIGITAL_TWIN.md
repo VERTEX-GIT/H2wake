@@ -59,3 +59,12 @@ cmake -S cpp -B build && cmake --build build -j      # H2WAKE_BUILD_APP=ON 필�
 - 사람은 평면 사진이라 고개 돌림이나 3D 가림은 없다. 조명도 고정이다.
 - 박스 높이, 카메라 장착 높이, 화각은 사진에서 추정한 값이다. 실측값을 `geometry.ini`에 넣으면 그대로 반영된다.
 - 서보 부하와 백래시, USB 카메라 노출 지연은 단순 모델로만 다룬다.
+
+## 웹 3D 뷰어
+
+`cpp/twin/web/twin3d.js`는 트윈 기록을 three.js(r128)로 재생합니다. 필요한 파일은 다음 명령으로 만듭니다.
+
+```bash
+./build/h2wake_twin --export-web OUT   # scene.json, person_*.jpg
+./build/h2wake_twin --csv twin.csv       # run_*.json으로 변환해 사용
+```

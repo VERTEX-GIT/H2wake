@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
+
 #include "twin.hpp"
 
 using namespace h2wake::twin;
@@ -68,13 +70,14 @@ std::string fmt(const char* f, double v) {
 int main(int argc, char** argv) {
     Options o;
     o.source_dir = H2WAKE_SOURCE_DIR;
-    std::string csv;
+    std::string csv, export_dir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (a == "--video") o.video_path = next();
         else if (a == "--keyframes") o.keyframes_dir = next();
         else if (a == "--csv") csv = next();
+        else if (a == "--export-web") export_dir = next();
         else if (a == "--latency") o.latency_frames = std::atoi(next().c_str());
         else if (a == "--slew") o.servo_slew_dps = std::atof(next().c_str());
         else if (a == "--vibration") o.vibration_deg = std::atof(next().c_str());
@@ -86,6 +89,28 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;
         }
+    }
+    if (!export_dir.empty()) {  // assets for the web viewer (docs/twin/web)
+        Geometry g;
+        Person person;
+        std::string err;
+        if (!g.load(o.source_dir + "/twin/assets/geometry.ini", &err) ||
+            !person.load(o.source_dir + "/tests/data", &err)) {
+            std::fprintf(stderr, "twin: %s\n", err.c_str());
+            return 2;
+        }
+        const char* names[4] = {"open", "closed", "squint_light", "squint_strong"};
+        for (int i = 0; i < 4; ++i)
+            cv::imwrite(export_dir + "/person_" + names[i] + ".jpg", person.textures[i].image,
+                        {cv::IMWRITE_JPEG_QUALITY, 88});
+        std::ofstream j(export_dir + "/scene.json");
+        j << "{\"pivot_height\":" << g.pivot_height() << ",\"box\":[" << g.box_width << ',' << g.box_depth << ','
+          << g.box_height << "],\"camera_up\":" << g.frame_half_height + g.camera_above_frame_top
+          << ",\"camera_forward\":" << g.camera_forward << ",\"hfov\":" << g.camera_hfov_deg
+          << ",\"fan_radius\":" << g.fan_radius << ",\"person\":{\"w\":" << person.textures[0].image.cols
+          << ",\"h\":" << person.textures[0].image.rows << ",\"face_px\":[" << person.face_px.x << ','
+          << person.face_px.y << "],\"mm_per_px\":" << person.mm_per_px << "}}\n";
+        return 0;
     }
     Simulation sim(o);
     std::vector<Sample> s;
