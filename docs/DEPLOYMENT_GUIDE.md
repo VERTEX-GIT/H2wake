@@ -94,7 +94,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
 | --- | --- | --- |
 | **물리 19번** (GP14) | 좌우(pan) 서보 신호선 | 50Hz PWM |
 | **물리 20번** (GP15) | 상하(tilt) 서보 신호선 | 50Hz PWM |
-| **물리 22번** (GP17) | 팬 드라이버 IN/SIG | HIGH = 팬 ON |
+| **물리 22번** (GP17) | 팬 드라이버 IN/SIG | 20 kHz PWM, ON = 듀티 100%, OFF = 0% |
 | **물리 23번** (GND) | 팬 드라이버 신호 GND | |
 | **물리 6번** (GP4) | OLED **SDA** | I2C0 |
 | **물리 7번** (GP5) | OLED **SCL** | I2C0 |

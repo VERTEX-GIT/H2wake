@@ -79,6 +79,7 @@ constexpr int32_t kCalTimeoutMs = 600000;  // "cal"
 // fresh; OFF on any other code, link loss, boot, fault and calibration.
 constexpr int kFanGpio = 17;
 constexpr int kFanActiveLevel = 1;  // 1: fan driver turns on with HIGH
+constexpr uint32_t kFanPwmHz = 20000;  // PWM carrier: ON = 100 % duty, OFF = 0 %
 constexpr int32_t kFanTestMaxMs = 5000;  // "fan <s>" test cap
 
 // OLED on core1 (pico/oled_status.py on main).

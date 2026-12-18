@@ -6,7 +6,7 @@
 //     +------------------------------------------------------------------+
 //
 // core0: UART0 (GP0 TX / GP1 RX, 115200 8N1, RX interrupt -> ring buffer),
-//        USB CDC console, H packets, fan GP17, servo PWM (GP14 pan / GP15
+//        USB CDC console, H packets, fan GP17 (20 kHz PWM), servo PWM (GP14 pan / GP15
 //        tilt), controller, watchdog, flash calibration.
 // core1: OLED status panel on I2C0 (GP4 SDA / GP5 SCL), nothing else.
 #include <cstring>
@@ -37,12 +37,24 @@ constexpr uint32_t kPwmWrap = 19999;  // 1 us ticks -> 20 ms (50 Hz)
 static_assert(kServoPwmHz == 50, "kPwmWrap assumes 50 Hz");
 
 
+// Fault/stop path: take GP17 away from the PWM block and drive the OFF level
+// straight from SIO.  Register writes only (safe from flash-less code).
 void __not_in_flash_func(fan_off_now)() {
     if (kFanOffLevel) {
         sio_hw->gpio_set = 1u << kFanGpio;
     } else {
         sio_hw->gpio_clr = 1u << kFanGpio;
     }
+    sio_hw->gpio_oe_set = 1u << kFanGpio;
+    io_bank0_hw->io[kFanGpio].ctrl = GPIO_FUNC_SIO;
+}
+
+// Fan PWM on GP17: kFanPwmHz carrier, duty 100 % (ON) or 0 % (OFF).
+uint32_t g_fan_pwm_wrap = 0;
+
+uint16_t fan_pwm_level(bool on) {
+    const bool high = on ? kFanActiveLevel != 0 : kFanOffLevel != 0;
+    return static_cast<uint16_t>(high ? g_fan_pwm_wrap + 1 : 0);  // wrap+1 = always high
 }
 
 // ---------------------------------------------------------------------
@@ -182,12 +194,22 @@ public:
     void sleep_ms(uint32_t ms) override { ::sleep_ms(ms); }
 
     void fan_init_off() override {
-        // main() already did this before anything else; repeating is harmless.
-        gpio_put(kFanGpio, kFanOffLevel);
-        gpio_set_dir(kFanGpio, GPIO_OUT);
+        // main() already drove GP17 OFF via SIO.  Start the PWM slice at the
+        // OFF duty first, then hand the pin over, so it never glitches ON.
+        const uint32_t sys_hz = clock_get_hz(clk_sys);
+        g_fan_pwm_wrap = sys_hz / kFanPwmHz - 1;  // 150 MHz -> 7499
+        const uint slice = pwm_gpio_to_slice_num(kFanGpio);
+        const uint chan = pwm_gpio_to_channel(kFanGpio);
+        pwm_config cfg = pwm_get_default_config();
+        pwm_config_set_clkdiv(&cfg, 1.0f);
+        pwm_config_set_wrap(&cfg, static_cast<uint16_t>(g_fan_pwm_wrap));
+        pwm_init(slice, &cfg, false);
+        pwm_set_chan_level(slice, chan, fan_pwm_level(false));
+        pwm_set_enabled(slice, true);
+        gpio_set_function(kFanGpio, GPIO_FUNC_PWM);
     }
     void fan_write(bool on) override {
-        gpio_put(kFanGpio, on ? static_cast<bool>(kFanActiveLevel) : static_cast<bool>(kFanOffLevel));
+        pwm_set_gpio_level(kFanGpio, fan_pwm_level(on));
     }
 
     void display_publish(const DisplaySnapshot& snapshot) override { g_snapshot.publish(snapshot); }
