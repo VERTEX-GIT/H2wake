@@ -162,7 +162,7 @@ TEST(link_rate_limit_and_ping) {
         r.link.send_state('A', true, 5.0, -0.25, 0);
         r.t += 0.01;
     }
-    CHECK_EQ(r.count("H A 1000 -250 0"), 2);  // same state: every 70 ms
+    CHECK_EQ(r.count("H A 1000 -250 0"), 3);  // same state: every 40 ms
     CHECK_EQ(r.count("P"), 1);
     r.link.send_state('D', true, 5.0, -0.25, 1);  // state change: at once
     CHECK_EQ(r.count("H D 1000 -250 1"), 1);

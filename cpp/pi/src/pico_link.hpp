@@ -1,6 +1,6 @@
 // Pi side of the Pico UART link (protocol 4, see protocol.hpp).
 //   * one state packet "H <code> <x> <y> <count> <seq>*CCCC": servos, fan (code D) and OLED
-//   * sent at once when the state code changes, otherwise every 70 ms
+//   * sent at once when the state code changes, otherwise every 40 ms
 //     (the Pico turns the fan off after 1.2 s without packets)
 //   * never blocks: non-blocking writes and reads
 //   * retries the port every 2 s when it is missing or fails
@@ -18,7 +18,7 @@ namespace h2wake {
 
 class PicoLink {
 public:
-    static constexpr double kSendInterval = 0.07;
+    static constexpr double kSendInterval = 0.04;
     static constexpr double kReconnectInterval = 2.0;
     static constexpr double kPingInterval = 2.0;
     static constexpr double kReplyTimeout = 5.0;
