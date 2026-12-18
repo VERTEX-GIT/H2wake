@@ -487,7 +487,6 @@ private:
     bool has_host_ = false;
     uint32_t last_host_ms_ = 0;
     proto::HostState host_;
-    bool unframed_logged_ = false;
     OledController oled_ = kOledDefaultController;
     bool has_published_ = false;
     DisplaySnapshot published_;
