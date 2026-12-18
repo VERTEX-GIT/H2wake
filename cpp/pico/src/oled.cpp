@@ -6,6 +6,17 @@
 
 #include "font8x8.hpp"
 
+// Optional always-on face image (Arduino/Adafruit header, 128x64, 1 bpp).
+#if defined(__has_include)
+#if __has_include("OLED_128x64.h")
+#ifndef PROGMEM
+#define PROGMEM
+#endif
+#include "OLED_128x64.h"
+#define H2WAKE_OLED_FACE 1
+#endif
+#endif
+
 namespace h2wake::pico {
 
 void fb_clear(uint8_t* fb) { std::memset(fb, 0, kOledBufferSize); }
@@ -46,6 +57,23 @@ void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1]) {
     std::snprintf(lines[3], cap, "FAN: %s", s.fan ? "ON" : "OFF");
     std::snprintf(lines[4], cap, "TRACK: %s", s.tracking ? "ON" : "HOLD");
     std::snprintf(lines[5], cap, "DROWSY: %lu", static_cast<unsigned long>(s.count > 999999 ? 999999 : s.count));
+}
+
+void fb_bitmap(uint8_t* fb, const uint8_t* bitmap, int w, int h) {
+    const int stride = (w + 7) / 8;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            if (bitmap[y * stride + x / 8] & (0x80u >> (x & 7))) fb_pixel(fb, x, y, true);
+        }
+    }
+}
+
+bool oled_face_available() {
+#ifdef H2WAKE_OLED_FACE
+    return true;
+#else
+    return false;
+#endif
 }
 
 void render_status(const DisplaySnapshot& s, uint8_t* fb) {
@@ -108,7 +136,13 @@ bool OledPanel::init(OledBus& bus, OledController controller) {
 }
 
 bool OledPanel::show(OledBus& bus, const DisplaySnapshot& s) {
+#ifdef H2WAKE_OLED_FACE
+    (void)s;
+    fb_clear(tx_ + 1);
+    fb_bitmap(tx_ + 1, reinterpret_cast<const uint8_t*>(oled_face_bitmap), kOledWidth, kOledHeight);
+#else
     render_status(s, tx_ + 1);
+#endif
     return flush(bus);
 }
 

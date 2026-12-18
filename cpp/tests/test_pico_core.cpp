@@ -298,6 +298,25 @@ TEST(pico_oled_lines) {
     for (char c : std::string("NIOAS")) CHECK(std::strlen(display_label(c)) <= 16);
 }
 
+TEST(pico_oled_bitmap_uses_adafruit_layout) {
+    // 128x64, 16 bytes per row, MSB = left pixel (Adafruit drawBitmap).
+    uint8_t bmp[16 * 64] = {0};
+    bmp[0] = 0x80;               // (0, 0)
+    bmp[0 * 16 + 1] = 0x01;      // (15, 0)
+    bmp[9 * 16 + 0] = 0x40;      // (1, 9)
+    bmp[63 * 16 + 15] = 0x01;    // (127, 63)
+    uint8_t fb[kOledBufferSize] = {0};
+    fb_bitmap(fb, bmp, 128, 64);
+    CHECK(fb_get(fb, 0, 0));
+    CHECK(fb_get(fb, 15, 0));
+    CHECK(fb_get(fb, 1, 9));
+    CHECK(fb_get(fb, 127, 63));
+    int lit = 0;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 128; ++x) lit += fb_get(fb, x, y);
+    CHECK_EQ(lit, 4);
+}
+
 TEST(pico_oled_render_matches_font) {
     DisplaySnapshot s;
     uint8_t fb[kOledBufferSize];
