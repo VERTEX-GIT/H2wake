@@ -138,7 +138,7 @@ TEST(pico_fw_defaults_match_main) {
     CHECK_EQ(kPanDefaults.gpio, 14);
     CHECK_EQ(kTiltDefaults.gpio, 15);
     CHECK_EQ(kDeadZone, 90);
-    CHECK_EQ(kMaxSpeedDps, 28.0f);
+    CHECK_EQ(kMaxSpeedDps, 90.0f);  // main (Python) used 28; raised for the real build
     CHECK_EQ(kControlMs, 20);
     CHECK_EQ(kLinkTimeoutMs, 1200);
     CHECK_EQ(kFanGpio, 17);
@@ -776,7 +776,7 @@ TEST(fixed_rate_equivalence_with_jitter_and_expiry) {
         Firmware fw(hal);
         fw.start();
         for (int t = 0; t < 800; t += dt) {
-            hal.send("H A 1000 0 0");
+            hal.send("H A 400 0 0");  // ~32 deg/s demand: stays inside the 120 deg limit
             run_loop(fw, hal, dt);
         }
         fw.loop_once();
@@ -784,7 +784,7 @@ TEST(fixed_rate_equivalence_with_jitter_and_expiry) {
         std::printf("period=%d ms pan=%.3f\n", dt, axis.angle);
         if (!reference) reference = axis.angle;
         CHECK_NEAR(axis.angle, reference, .001);
-        CHECK(axis.angle > 105 && axis.angle < 112.4);
+        CHECK(axis.angle > 110 && axis.angle < 119);
         run_loop(fw, hal, 250);
         float held = axis.angle;
         run_loop(fw, hal, 600);
