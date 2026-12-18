@@ -8,7 +8,7 @@
 // core0: UART0 (GP0 TX / GP1 RX, 115200 8N1, RX interrupt -> ring buffer),
 //        USB CDC console, H packets, fan GP17 (20 kHz PWM), servo PWM (GP14 pan / GP15
 //        tilt), controller, watchdog, flash calibration.
-// core1: OLED status panel on I2C0 (GP4 SDA / GP5 SCL), nothing else.
+// core1: OLED status panel on I2C0 (GP4 SDA / GP5 SCL, GP3 RES), nothing else.
 #include <cstring>
 
 #include "core.hpp"
@@ -68,6 +68,15 @@ volatile uint32_t g_display_addr = 0;   // written by core1 only
 class PicoOledBus final : public OledBus {
 public:
     bool begin() override {
+        if (kOledResetGpio >= 0) {
+            // Reset pulse before every (re)initialisation; then RES stays high.
+            gpio_init(kOledResetGpio);
+            gpio_set_dir(kOledResetGpio, GPIO_OUT);
+            gpio_put(kOledResetGpio, false);
+            sleep_ms(kOledResetMs);
+            gpio_put(kOledResetGpio, true);
+            sleep_ms(kOledResetMs);
+        }
         if (started_) i2c_deinit(i2c0);
         i2c_init(i2c0, kOledI2cHz);
         gpio_set_function(kOledSdaGpio, GPIO_FUNC_I2C);

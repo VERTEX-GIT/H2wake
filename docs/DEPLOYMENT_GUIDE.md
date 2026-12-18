@@ -98,6 +98,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
 | **물리 23번** (GND) | 팬 드라이버 신호 GND | |
 | **물리 6번** (GP4) | OLED **SDA** | I2C0 |
 | **물리 7번** (GP5) | OLED **SCL** | I2C0 |
+| **물리 5번** (GP3) | OLED **RES** | 리셋. 2.42" SSD1309(7핀) 모듈은 필수. DC·CS는 GND |
 | **물리 36번** (3V3 OUT) | OLED **VCC** | OLED가 3.3V 전원을 지원할 때만 |
 | **물리 8번** (GND) | OLED **GND** | |
 | **물리 18번** (GND) | 서보 전원 (−) | 공통 GND (4장) |
@@ -113,6 +114,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
  USB ──────── micro-USB ──────▶ USB (전원)
                                 pin 6  GP4  ─────────────────── OLED SDA
                                 pin 7  GP5  ─────────────────── OLED SCL
+                                pin 5  GP3  ─────────────────── OLED RES
                                 pin 36 3V3  ─────────────────── OLED VCC
                                 pin 8  GND  ─────────────────── OLED GND
                                 pin 19 GP14 ────────────────▶ 좌우 서보 신호

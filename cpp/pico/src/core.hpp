@@ -91,6 +91,11 @@ const char* oled_controller_name(OledController c);
 constexpr uint8_t kOledAddress = 0;  // 0 = auto (0x3C, then 0x3D)
 constexpr int kOledSdaGpio = 4;
 constexpr int kOledSclGpio = 5;
+// OLED RES (reset, active low) on GP3 = Pico pin 5, next to SDA/SCL.  The
+// 2.42" SSD1309 module (JMD M242, 7-pin) needs a reset pulse after power-up;
+// left floating it shows garbage.  -1 = no reset line.
+constexpr int kOledResetGpio = 3;
+constexpr uint32_t kOledResetMs = 10;
 constexpr uint32_t kOledI2cHz = 100000;
 constexpr uint32_t kOledPollMs = 125;
 constexpr int32_t kOledRetryMs = 1000;
