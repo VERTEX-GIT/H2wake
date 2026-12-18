@@ -1,7 +1,7 @@
-# H2WAKE Pico 2 firmware (C++, RP2350) -> h2wake_pico.uf2
+# H2WAKE Pico firmware (C++; Pico H RP2040 or Pico 2 RP2350) -> h2wake_pico.uf2
 #
 #   export PICO_SDK_PATH=/path/to/pico-sdk        # SDK 2.3.1
-#   cmake -S cpp/pico -B build-pico -G Ninja -DPICO_BOARD=pico2
+#   cmake -S cpp/pico -B build-pico -G Ninja -DPICO_BOARD=pico    # or pico2
 #   cmake --build build-pico                      # -> build-pico/h2wake_pico.uf2
 #
 # Hold BOOTSEL while plugging in the Pico (or send "bootsel"), then copy the
@@ -9,7 +9,7 @@
 cmake_minimum_required(VERSION 3.13)
 
 if(NOT DEFINED PICO_BOARD)
-  set(PICO_BOARD pico2 CACHE STRING "Board type")
+  set(PICO_BOARD pico CACHE STRING "Board type: pico (RP2040) or pico2 (RP2350)")
 endif()
 
 include(pico_sdk_import.cmake)

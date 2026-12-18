@@ -4,7 +4,11 @@
 #
 #   scripts/install_cpp.sh              # Pi app (cpp/build/h2wake) + tests
 #   scripts/install_cpp.sh --with-pico  # also the Pico firmware (h2wake_pico.uf2)
+#   scripts/install_cpp.sh --with-pico --board pico2   # for a Pico 2 (RP2350)
 #   scripts/install_cpp.sh --skip-apt
+#
+# --board pico (default; Pico / Pico H, RP2040 -- the current build) or pico2.
+# Output: cpp/pico/build-<board>/h2wake_pico.uf2
 #
 # Does NOT flash the Pico, change boot/UART settings, or move servos/fan.
 set -euo pipefail
@@ -18,15 +22,25 @@ PICO_SDK_TAG=2.3.1
 WITH_PICO=0
 SKIP_APT=0
 FORCE=0
-for arg in "$@"; do
+PICO_BOARD=pico
+ARGS=("$@")
+for ((i = 0; i < ${#ARGS[@]}; i++)); do
+  arg="${ARGS[$i]}"
   case "$arg" in
+    --board) i=$((i + 1)); PICO_BOARD="${ARGS[$i]:-}" ;;
+    --board=*) PICO_BOARD="${arg#--board=}" ;;
     --with-pico) WITH_PICO=1 ;;
     --skip-apt) SKIP_APT=1 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
+
+case "$PICO_BOARD" in
+  pico|pico2) ;;
+  *) echo "--board must be pico (RP2040) or pico2 (RP2350), got: $PICO_BOARD" >&2; exit 2 ;;
+esac
 
 step() { printf '\n==> %s\n' "$*"; }
 ok() { printf '    [OK] %s\n' "$*"; }
@@ -93,9 +107,10 @@ if [[ $WITH_PICO -eq 1 ]]; then
     git clone --depth 1 -b "$PICO_SDK_TAG" https://github.com/raspberrypi/pico-sdk.git "$SDK"
     git -C "$SDK" submodule update --init --depth 1 lib/tinyusb
   fi
-  PICO_SDK_PATH="$ROOT/$SDK" cmake -S cpp/pico -B cpp/pico/build-pico2 -G Ninja -DPICO_BOARD=pico2
-  cmake --build cpp/pico/build-pico2
-  ok "cpp/pico/build-pico2/h2wake_pico.uf2 (flash: scripts/pico_flash_cpp.sh)"
+  PICO_BUILD="cpp/pico/build-$PICO_BOARD"
+  PICO_SDK_PATH="$ROOT/$SDK" cmake -S cpp/pico -B "$PICO_BUILD" -G Ninja -DPICO_BOARD="$PICO_BOARD"
+  cmake --build "$PICO_BUILD"
+  ok "$PICO_BUILD/h2wake_pico.uf2 ($PICO_BOARD; flash: scripts/pico_flash_cpp.sh)"
 fi
 
 if [[ ! -f h2wake.conf ]]; then

@@ -1,7 +1,7 @@
-// H2WAKE Pico 2 firmware -- RP2350 hardware layer and entry point.
+// H2WAKE Pico firmware -- hardware layer and entry point (Pico H RP2040 or Pico 2 RP2350).
 //
 //     +------------------------------------------------------------------+
-//     |  THIS RUNS ON THE PICO 2 (RP2350), NOT ON THE RASPBERRY PI 4B.   |
+//     |  THIS RUNS ON THE PICO (RP2040/RP2350), NOT ON THE PI 4B.        |
 //     |  Flash h2wake_pico.uf2 via BOOTSEL (BOOTSEL drive).              |
 //     +------------------------------------------------------------------+
 //

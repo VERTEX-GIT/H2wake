@@ -3,7 +3,8 @@
 Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico 2가 서보 거치대·팬·OLED를 구동합니다. 이 문서는 **C++ 버전**을 기준으로 설치부터 시연 당일까지의 절차를 설명합니다.
 
 > **실행 파일은 두 개입니다**
-> - **Pico 2 펌웨어:** `h2wake_pico.uf2` 파일 하나입니다. MicroPython과 Thonny는 필요 없습니다. Pi에서 `scripts/install_cpp.sh --with-pico`로 빌드합니다.
+> - **Pico 펌웨어:** `h2wake_pico.uf2` 파일 하나입니다. MicroPython과 Thonny는 필요 없습니다. Pi에서 `scripts/install_cpp.sh --with-pico`로 빌드합니다.
+> - **보드:** 현재 실물은 **Pico H (RP2040)** 입니다(기본값 `--board pico`). Pico 2 (RP2350)로 바꾸면 `--board pico2`로 빌드합니다. 핀 배치는 같습니다. BOOTSEL 드라이브 이름이 `RPI-RP2`면 Pico H, `RP2350`이면 Pico 2입니다.
 > - Pi 앱은 `scripts/run.sh`로 실행합니다. 두 장치 모두 v4로 업데이트하세요.
 
 ## 개인별 EAR 보정 및 초기 시험
@@ -58,7 +59,7 @@ OLED 제목 옆 ERR는 잘못된 수신 패킷 수이며 최대 9999까지 표�
 
 | 구분 | 항목 |
 | --- | --- |
-| 보드 | Raspberry Pi 4B (64비트 Raspberry Pi OS Bookworm 이상), Raspberry Pi Pico 2 |
+| 보드 | Raspberry Pi 4B (64비트 Raspberry Pi OS Bookworm 이상), Raspberry Pi Pico H (RP2040) 또는 Pico 2 (RP2350) |
 | 카메라 | USB 웹캠 또는 CSI 카메라 모듈 |
 | 출력 | 위치 제어 서보 2개(좌우·상하), 팬과 3.3V 입력 팬 드라이버(로직 레벨 MOSFET 모듈 권장) |
 | 표시 | 128×64 I2C OLED (SSD1309 기본, SSD1306도 지원) |
@@ -163,7 +164,8 @@ ls -l /dev/serial0         # serial0 -> ttyS0 이 보이면 정상
 ```sh
 git clone https://github.com/VERTEX-GIT/H2wake.git ~/H2wake
 cd ~/H2wake
-scripts/install_cpp.sh --with-pico   # Pico 2와 Pi 앱 동시 빌드
+scripts/install_cpp.sh --with-pico   # Pico 펌웨어(Pico H)와 Pi 앱 동시 빌드
+# Pico 2이면: scripts/install_cpp.sh --with-pico --board pico2
 ```
 
 스크립트가 하는 일:
@@ -185,7 +187,7 @@ scripts/pico_flash_cpp.sh --backup-only   # 현재 Pico 플래시 전체를 back
 scripts/pico_flash_cpp.sh                 # 백업 → "y" 확인 → 플래시 → 재부팅
 ```
 
-- `cpp/pico/build-pico2/h2wake_pico.uf2`를 사용합니다. RP2040 이미지는 거부합니다.
+- `cpp/pico/build-pico/h2wake_pico.uf2`(Pico H)를, 없으면 `cpp/pico/build-pico2/`(Pico 2)를 사용합니다. 연결된 보드와 칩이 다른 UF2는 아무것도 쓰기 전에 거부합니다.
 - Pico가 H2WAKE 펌웨어로 동작 중이면 picotool이 BOOTSEL로 자동 전환합니다. 자동 전환이 안 되면 아래 8-2처럼 BOOTSEL 모드로 연결한 뒤 다시 실행합니다.
 - `y`를 입력하기 전에는 아무것도 덮어쓰지 않습니다.
 - 복구: `picotool load -x backup/pico-<시각>/pico-flash.uf2 -f`

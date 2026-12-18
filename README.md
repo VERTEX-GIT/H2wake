@@ -1,4 +1,4 @@
-# H2WAKE · Pi 4B + Pico 2 (C++)
+# H2WAKE · Pi 4B + Pico (C++)
 
 Pi 4B가 카메라로 눈을 보고 졸음을 판정합니다. 두 눈을 1.5초 넘게 감으면 Pico 2가 팬을 켜고, OLED의 졸음 횟수를 1 올립니다. 카메라는 2축 서보 거치대에 달려 있어 얼굴을 따라 움직입니다.
 
@@ -27,7 +27,7 @@ OLED에는 `UART: WAIT / ONLINE / LOST`, 상태, `FAN`, `TRACK`, `DROWSY` 누적
 | 경로 | 내용 |
 | --- | --- |
 | `cpp/pi` | Pi 4B 앱 (`cpp/build/h2wake`) |
-| `cpp/pico` | Pico 2 펌웨어 (`h2wake_pico.uf2`, 빌드 경로는 `cpp/pico/build-pico2/`) |
+| `cpp/pico` | Pico 펌웨어 (`h2wake_pico.uf2`; Pico H는 `cpp/pico/build-pico/`, Pico 2는 `build-pico2/`) |
 | `cpp/common/protocol.hpp` | UART 프로토콜 4 (양쪽 공용) |
 | `cpp/models` | MediaPipe Face Landmarker를 ONNX로 변환한 모델 |
 | `cpp/tests` | 하드웨어 없이 도는 테스트 (`cpp/build/h2wake_tests`) |
@@ -59,5 +59,5 @@ cmake --build cpp/build && cpp/build/h2wake_tests
 
 ## v4 전환 안내
 
-Pi 앱과 Pico 2 펌웨어를 함께 업데이트하세요. 이전 Python 송신기와 RP2040 사전 빌드 UF2는 사용할 수 없습니다.
+Pi 앱과 Pico 펌웨어를 함께 업데이트하세요. 이전 Python 송신기와 `cpp/pico/prebuilt/`의 옛 UF2(프로토콜 3)는 사용할 수 없습니다. Pico H(RP2040, 현재 실물)와 Pico 2(RP2350) 모두 `scripts/install_cpp.sh --with-pico [--board pico2]`로 빌드합니다.
 개인별 EAR 설정과 시운전 방법은 [배포 가이드](docs/DEPLOYMENT_GUIDE.md)를 참고하세요.
