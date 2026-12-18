@@ -211,7 +211,8 @@ int main(int argc, char** argv) {
                 return;
             }
             SweepLimits lim{p.pan_min, p.pan_center, p.pan_max, p.tilt_min, p.tilt_center, p.tilt_max,
-                            p.pan_dir, p.tilt_dir};
+                            p.pan_dir, p.tilt_dir,  p.pan_p0,     p.pan_p180, p.pan_trim,  p.tilt_p0,
+                            p.tilt_p180, p.tilt_trim};
             sweep.start(lim, p.pan, p.tilt, now);
             LOG_I("h2wake", "TEST sweep: pan %.0f..%.0f tilt %.0f..%.0f (%.0f s)", p.pan_min, p.pan_max, p.tilt_min,
                   p.tilt_max, sweep.duration());
@@ -234,6 +235,11 @@ int main(int argc, char** argv) {
                 pose.test_ready = p.valid && p.limits_known;
             }
             pose.test_running = sweep.active();
+            if (sweep.active()) {
+                // Raw-pulse sweep: the Pico's reported angle stays put, show the driven one.
+                sweep.angles(monotonic(), &pose.pan, &pose.tilt);
+                pose.valid = true;
+            }
             pose.test_progress = sweep.progress(monotonic());
             panel_x = frame.cols;
             device.render(pose, kDeviceViewWidth, frame.rows, &panel);

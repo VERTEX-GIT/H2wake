@@ -183,7 +183,10 @@ void PicoLink::handle(const char* payload) {
         Pose l = pose_;
         if (value(" pan={", "'min': ", &l.pan_min) && value(" pan={", "'center': ", &l.pan_center) &&
             value(" pan={", "'max': ", &l.pan_max) && value(" tilt={", "'min': ", &l.tilt_min) &&
-            value(" tilt={", "'center': ", &l.tilt_center) && value(" tilt={", "'max': ", &l.tilt_max)) {
+            value(" tilt={", "'center': ", &l.tilt_center) && value(" tilt={", "'max': ", &l.tilt_max) &&
+            value(" pan={", "'pulse_0_us': ", &l.pan_p0) && value(" pan={", "'pulse_180_us': ", &l.pan_p180) &&
+            value(" pan={", "'trim_us': ", &l.pan_trim) && value(" tilt={", "'pulse_0_us': ", &l.tilt_p0) &&
+            value(" tilt={", "'pulse_180_us': ", &l.tilt_p180) && value(" tilt={", "'trim_us': ", &l.tilt_trim)) {
             l.limits_known = true;
             pose_ = l;
         }

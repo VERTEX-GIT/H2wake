@@ -33,6 +33,8 @@ public:
         bool limits_known = false;      // from "show": min / center / max
         double pan_min = 60, pan_center = 90, pan_max = 120;
         double tilt_min = 65, tilt_center = 90, tilt_max = 115;
+        double pan_p0 = 1000, pan_p180 = 2000, pan_trim = 0;  // pulse_0_us, pulse_180_us, trim_us
+        double tilt_p0 = 1000, tilt_p180 = 2000, tilt_trim = 0;
         bool fan = false;
         double at = -1;  // clock time of the last STAT
     };
