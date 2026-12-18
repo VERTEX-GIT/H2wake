@@ -27,7 +27,7 @@ void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1]);
 void render_status(const DisplaySnapshot& s, uint8_t* fb);
 // Adafruit drawBitmap() layout: row-major, (w+7)/8 bytes per row, MSB = left pixel.
 void fb_bitmap(uint8_t* fb, const uint8_t* bitmap, int w, int h);
-// True when the build has a face image (cpp/pico/src/OLED_128x64.h, oled_face_bitmap):
+// True when the device build has a face image (cpp/pico/src/OLED_128x64.h, oled_face_bitmap):
 // the panel then shows that image all the time instead of the status lines.
 bool oled_face_available();
 
