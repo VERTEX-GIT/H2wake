@@ -1,6 +1,8 @@
 #include "pico_link.hpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 
 #include "log.hpp"
 
@@ -101,6 +103,16 @@ void PicoLink::poll() {
         write_payload("P");
         if (!port_) return;
     }
+    if (pose_poll_ && now >= next_pose_) {
+        next_pose_ = now + kPoseInterval;
+        write_payload("S");
+        if (!port_) return;
+        if (!dirs_known_ && !firmware_.empty() && now >= next_show_) {
+            next_show_ = now + 3.0;
+            write_payload("show");
+            if (!port_) return;
+        }
+    }
     char buf[256];
     for (int round = 0; round < 8; ++round) {
         long n = port_->read(buf, sizeof buf);
@@ -113,7 +125,7 @@ void PicoLink::poll() {
         for (long i = 0; i < n; ++i) {
             const char* line = reader_.push(static_cast<uint8_t>(buf[i]), ms);
             if (!line) continue;
-            char copy[260];
+            char copy[516];
             std::snprintf(copy, sizeof copy, "%s", line);
             char* payload = proto::unframe(copy);
             if (!payload) {
@@ -144,7 +156,33 @@ void PicoLink::handle(const char* payload) {
         LOG_I("h2wake.pico", "[PICO] %s", payload + 4);
     } else if (std::strncmp(payload, "STAT", 4) == 0) {
         if (proto::field(payload, "state", value, sizeof value)) pico_state_ = value;
+        char pan[16], tilt[16], fan[8];
+        if (proto::field(payload, "pan", pan, sizeof pan) && proto::field(payload, "tilt", tilt, sizeof tilt)) {
+            pose_.pan = std::atof(pan);
+            pose_.tilt = std::atof(tilt);
+            pose_.fan = proto::field(payload, "fan", fan, sizeof fan) && fan[0] == '1';
+            pose_.valid = true;
+            pose_.at = clock_();
+        }
+    } else if (std::strncmp(payload, "OK pan={", 8) == 0) {
+        // show: "OK pan={'gpio': 14, 'direction': -1, ...} tilt={...} oled=..."
+        auto dir = [&](const char* axis, int* out) {
+            const char* a = std::strstr(payload, axis);
+            const char* d = a ? std::strstr(a, "'direction': ") : nullptr;
+            if (!d) return false;
+            *out = std::atoi(d + 13) < 0 ? -1 : 1;
+            return true;
+        };
+        if (dir(" pan={", &pose_.pan_dir)) {
+            if (dir(" tilt={", &pose_.tilt_dir)) dirs_known_ = true;
+        }
     }
+}
+
+PicoLink::Pose PicoLink::pose() const {
+    Pose p = pose_;
+    if (p.valid && (status() != Status::Ok || clock_() - p.at > 1.0)) p.valid = false;
+    return p;
 }
 
 PicoLink::Status PicoLink::status() const {

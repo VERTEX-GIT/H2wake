@@ -41,6 +41,7 @@ if(H2WAKE_BUILD_APP)
     pi/src/camera.cpp
     pi/src/inference.cpp
     pi/src/monitor.cpp
+    pi/src/device_view.cpp
   )
   target_include_directories(h2wake_vision PUBLIC ${ORT_INCLUDE} ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(h2wake_vision PUBLIC h2wake_core ${OpenCV_LIBS} ${ORT_LIB})
@@ -60,7 +61,7 @@ endif()
 if(H2WAKE_BUILD_TESTS)
   file(GLOB PI_TESTS tests/test_protocol.cpp tests/test_pi_*.cpp)
   if(NOT H2WAKE_BUILD_APP)
-    list(FILTER PI_TESTS EXCLUDE REGEX "test_pi_(face|monitor|camera|inference|pipeline)")
+    list(FILTER PI_TESTS EXCLUDE REGEX "test_pi_(face|monitor|camera|inference|pipeline|device)")
   endif()
   set(H2WAKE_PICO_TEST_SOURCES "")
   option(H2WAKE_PICO_TESTS "Include the Pico firmware logic tests" ON)

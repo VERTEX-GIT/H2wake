@@ -32,6 +32,7 @@
 #include "inference.hpp"
 #include "log.hpp"
 #include "monitor.hpp"
+#include "device_view.hpp"
 #include "pico_link.hpp"
 
 using namespace h2wake;
@@ -40,6 +41,7 @@ namespace {
 
 constexpr int kWidth = 640, kHeight = 480;
 constexpr const char* kWindow = "H2WAKE";
+constexpr int kDeviceViewWidth = 360;  // 3D device panel right of the 640x480 image
 constexpr double kStatsInterval = 30.0;
 constexpr int kExitOk = 0, kExitError = 1, kExitConfig = 2;
 
@@ -170,6 +172,36 @@ int main(int argc, char** argv) {
         Monitor monitor(s, pico_out.get());
         if (!s.headless) cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
         cv::Mat canvas(kHeight, kWidth, CV_8UC3);
+        // Live 3D view of the device beside the camera image (Pico angles).
+        DeviceView device;
+        bool show_device = false;
+        if (!s.headless) {
+            std::string why;
+            show_device = device.load(root + "/cpp/twin/assets", &why);
+            if (!show_device) LOG_W("h2wake", "Device view off: %s", why.c_str());
+            else if (link) link->enable_pose(true);
+        }
+        cv::Mat panel, screen;
+        auto present = [&](const cv::Mat& frame) {
+            if (!show_device) {
+                cv::imshow(kWindow, frame);
+                return;
+            }
+            DevicePose pose;
+            if (link) {
+                PicoLink::Pose p = link->pose();
+                pose.valid = p.valid;
+                pose.pan = p.pan;
+                pose.tilt = p.tilt;
+                pose.pan_dir = p.pan_dir;
+                pose.tilt_dir = p.tilt_dir;
+                pose.fan = p.fan;
+                pose.state = link->pico_state();
+            }
+            device.render(pose, kDeviceViewWidth, frame.rows, &panel);
+            cv::hconcat(frame, panel, screen);
+            cv::imshow(kWindow, screen);
+        };
         InferenceOutput out;
         uint64_t seq = 0;
         double next_stats = monotonic() + kStatsInterval;
@@ -208,10 +240,10 @@ int main(int argc, char** argv) {
                 else if (link) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
                 if (have_frame && out.ok && view.status != Status::AiError) {
                     draw(out.frame, view, monitor.fps(), footer, s.ear_threshold);
-                    cv::imshow(kWindow, out.frame);
+                    present(out.frame);
                 } else if (view.status == Status::NoCamera || view.status == Status::AiError) {
                     draw_message(canvas, view, footer);
-                    cv::imshow(kWindow, canvas);
+                    present(canvas);
                 }
                 int key = cv::waitKey(1) & 0xFF;
                 if (key == 'q' || key == 27) {

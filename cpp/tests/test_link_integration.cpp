@@ -117,3 +117,29 @@ TEST(e2e_python_app_unframed_packets) {
     run_loop(r.fw, r.hal, 70);
     CHECK(!r.fan());
 }
+
+TEST(e2e_device_view_pose_follows_pico) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    // Mount reversed on both axes, as on the real build.
+    r.hal.send("set pan direction -1");
+    r.hal.send("set tilt direction -1");
+    run_loop(r.fw, r.hal, 50);
+    r.hal.uart_tx.clear();
+    r.link.enable_pose(true);
+    CHECK(!r.link.pose().valid);
+    r.stream('A', true, 0, 3000);  // face right of centre: pan moves
+    r.stream('D', true, 1, 300);   // drowsy: fan on
+    r.link.poll();
+    PicoLink::Pose p = r.link.pose();
+    CHECK(p.valid);
+    CHECK_NEAR(p.pan, r.fw.controller().pan.angle, 1.0);
+    CHECK_NEAR(p.tilt, r.fw.controller().tilt.angle, 1.0);
+    CHECK(p.pan != 90.0);
+    CHECK(p.fan);
+    CHECK_EQ(p.pan_dir, -1);
+    CHECK_EQ(p.tilt_dir, -1);
+    CHECK_EQ(r.link.stats().rx_bad, 0L);
+    // The Pi still drives the Pico: status polling does not break tracking.
+    CHECK(r.fw.controller().state == h2wake::pico::State::Tracking);
+}

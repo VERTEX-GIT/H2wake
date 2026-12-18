@@ -25,6 +25,16 @@ public:
 
     enum class Status { Offline, NoReply, Ok };
 
+    // Servo pose the Pico reports (STAT pan= tilt= fan=), for the device view.
+    struct Pose {
+        bool valid = false;
+        double pan = 90, tilt = 90;
+        int pan_dir = 1, tilt_dir = 1;  // from "show" ('direction')
+        bool fan = false;
+        double at = -1;  // clock time of the last STAT
+    };
+    static constexpr double kPoseInterval = 0.1;
+
     struct Stats {
         long sent = 0, dropped = 0, errors = 0, reconnects = 0, rx_lines = 0, rx_bad = 0;
     };
@@ -42,6 +52,11 @@ public:
     std::string describe() const;
     const Stats& stats() const { return stats_; }
     const std::string& firmware() const { return firmware_; }
+    // Ask for STAT every kPoseInterval (and "show" once for the mount
+    // directions).  Off by default: only the window uses it.
+    void enable_pose(bool on) { pose_poll_ = on; }
+    Pose pose() const;
+    const std::string& pico_state() const { return pico_state_; }
 
 private:
     bool connect();
@@ -54,8 +69,11 @@ private:
     SerialFactory factory_;
     std::function<double()> clock_;
     std::unique_ptr<SerialPort> port_;
-    proto::LineReader<256> reader_{50};  // STAT/help/show replies exceed 128 chars
+    proto::LineReader<512> reader_{50};  // STAT/help/show replies exceed 256 chars
     double next_send_ = 0, next_reconnect_ = 0, next_ping_ = 0, last_reply_ = -1;
+    double next_pose_ = 0, next_show_ = 0;
+    bool pose_poll_ = false, dirs_known_ = false;
+    Pose pose_;
     std::string firmware_, pico_state_, last_error_;
     bool ever_connected_ = false;
     uint16_t seq_ = 0;
