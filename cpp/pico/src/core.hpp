@@ -56,10 +56,10 @@ constexpr float kPulseAbsMaxUs = 2500;
 
 // Tracking behaviour.
 constexpr int kDeadZone = 90;          // |offset| <= 90/1000 does not move
-constexpr float kMaxSpeedDps = 180;    // tracking speed at full offset (main: 28, too slow on the real build)
+constexpr float kMaxSpeedDps = 90;     // tracking speed at full offset (main: 28, too slow on the real build)
 constexpr int32_t kControlMs = 20;
 constexpr int32_t kDriveFreshMs = 220; // bridge 5 Hz updates, then stop integrating
-constexpr float kAcceleration = 1500.0f; // deg/s^2
+constexpr float kAcceleration = 600.0f; // deg/s^2
 constexpr int32_t kMaxStepMs = 100;    // cap on the time one target integrates
 
 // Startup.
