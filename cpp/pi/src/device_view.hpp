@@ -21,6 +21,9 @@ struct DevicePose {
     int pan_dir = 1, tilt_dir = 1;  // firmware "direction" = how the servo is mounted
     bool fan = false;
     std::string state;  // Pico state (TRACKING, HOLD, ...)
+    bool test_running = false;  // TEST button: sweep in progress
+    double test_progress = 0;   // 0..1
+    bool test_ready = false;    // the Pico reported its limits: the button works
 };
 
 class DeviceView {
@@ -36,6 +39,9 @@ public:
     // Draws into out (resized to width x height, BGR).  Cached: redrawn only
     // when the pose changes.
     void render(const DevicePose& pose, int width, int height, cv::Mat* out);
+
+    // TEST button inside the panel (panel coordinates).
+    static cv::Rect test_button(int width, int height) { return {width - 112, height - 54, 100, 42}; }
 
 private:
     struct Part {

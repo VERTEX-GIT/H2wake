@@ -107,8 +107,8 @@ void PicoLink::poll() {
         next_pose_ = now + kPoseInterval;
         write_payload("S");
         if (!port_) return;
-        if (!dirs_known_ && !firmware_.empty() && now >= next_show_) {
-            next_show_ = now + 3.0;
+        if (!firmware_.empty() && now >= next_show_) {
+            next_show_ = now + (dirs_known_ ? 10.0 : 3.0);  // limits may change ("set ...")
             write_payload("show");
             if (!port_) return;
         }
@@ -166,15 +166,26 @@ void PicoLink::handle(const char* payload) {
         }
     } else if (std::strncmp(payload, "OK pan={", 8) == 0) {
         // show: "OK pan={'gpio': 14, 'direction': -1, ...} tilt={...} oled=..."
-        auto dir = [&](const char* axis, int* out) {
+        auto value = [&](const char* axis, const char* key, double* out) {
             const char* a = std::strstr(payload, axis);
-            const char* d = a ? std::strstr(a, "'direction': ") : nullptr;
-            if (!d) return false;
-            *out = std::atoi(d + 13) < 0 ? -1 : 1;
+            const char* end = a ? std::strchr(a, '}') : nullptr;
+            const char* d = a ? std::strstr(a, key) : nullptr;
+            if (!d || (end && d > end)) return false;
+            *out = std::atof(d + std::strlen(key));
             return true;
         };
-        if (dir(" pan={", &pose_.pan_dir)) {
-            if (dir(" tilt={", &pose_.tilt_dir)) dirs_known_ = true;
+        double pd = 1, td = 1;
+        if (value(" pan={", "'direction': ", &pd) && value(" tilt={", "'direction': ", &td)) {
+            pose_.pan_dir = pd < 0 ? -1 : 1;
+            pose_.tilt_dir = td < 0 ? -1 : 1;
+            dirs_known_ = true;
+        }
+        Pose l = pose_;
+        if (value(" pan={", "'min': ", &l.pan_min) && value(" pan={", "'center': ", &l.pan_center) &&
+            value(" pan={", "'max': ", &l.pan_max) && value(" tilt={", "'min': ", &l.tilt_min) &&
+            value(" tilt={", "'center': ", &l.tilt_center) && value(" tilt={", "'max': ", &l.tilt_max)) {
+            l.limits_known = true;
+            pose_ = l;
         }
     }
 }

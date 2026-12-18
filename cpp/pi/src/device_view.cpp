@@ -173,7 +173,8 @@ void DeviceView::render(const DevicePose& pose, int width, int height, cv::Mat* 
     bool same = has_last_ && cache_.cols == width && cache_.rows == height && pose.valid == last_.valid &&
                 std::fabs(pose.pan - last_.pan) < 0.05 && std::fabs(pose.tilt - last_.tilt) < 0.05 &&
                 pose.pan_dir == last_.pan_dir && pose.tilt_dir == last_.tilt_dir && pose.fan == last_.fan &&
-                pose.state == last_.state;
+                pose.state == last_.state && pose.test_running == last_.test_running &&
+                std::fabs(pose.test_progress - last_.test_progress) < 0.01 && pose.test_ready == last_.test_ready;
     if (!same) {
         cache_.create(height, width, CV_8UC3);
         draw(pose, cache_);
@@ -263,6 +264,22 @@ void DeviceView::draw(const DevicePose& pose, cv::Mat& img) const {
     if (pose.fan)
         cv::putText(img, "FAN ON", {12, img.rows - 16}, cv::FONT_HERSHEY_SIMPLEX, 0.7, cv::Scalar(40, 40, 220), 2,
                     cv::LINE_AA);
+
+    // TEST button (click or key T): diagonal full sweep, then centre.
+    cv::Rect b = test_button(img.cols, img.rows);
+    cv::Scalar fill = pose.test_running ? cv::Scalar(60, 60, 200)
+                      : pose.test_ready ? cv::Scalar(150, 95, 40)
+                                        : cv::Scalar(170, 170, 170);
+    cv::rectangle(img, b, fill, cv::FILLED, cv::LINE_AA);
+    if (pose.test_running) {
+        cv::Rect bar(b.x, b.y + b.height - 5, static_cast<int>(b.width * pose.test_progress), 5);
+        cv::rectangle(img, bar, cv::Scalar(255, 255, 255), cv::FILLED);
+    }
+    const char* label = pose.test_running ? "STOP" : "TEST";
+    int base = 0;
+    cv::Size ts = cv::getTextSize(label, cv::FONT_HERSHEY_SIMPLEX, 0.7, 2, &base);
+    cv::putText(img, label, {b.x + (b.width - ts.width) / 2, b.y + (b.height + ts.height) / 2 - 2},
+                cv::FONT_HERSHEY_SIMPLEX, 0.7, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
 }
 
 }  // namespace h2wake

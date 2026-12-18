@@ -30,6 +30,9 @@ public:
         bool valid = false;
         double pan = 90, tilt = 90;
         int pan_dir = 1, tilt_dir = 1;  // from "show" ('direction')
+        bool limits_known = false;      // from "show": min / center / max
+        double pan_min = 60, pan_center = 90, pan_max = 120;
+        double tilt_min = 65, tilt_center = 90, tilt_max = 115;
         bool fan = false;
         double at = -1;  // clock time of the last STAT
     };

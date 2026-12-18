@@ -8,6 +8,7 @@
 #include "check.hpp"
 #include "core.hpp"
 #include "pico_link.hpp"
+#include "sweep_test.hpp"
 
 using namespace h2wake;
 using h2wake::pico::Firmware;
@@ -142,4 +143,50 @@ TEST(e2e_device_view_pose_follows_pico) {
     CHECK_EQ(r.link.stats().rx_bad, 0L);
     // The Pi still drives the Pico: status polling does not break tracking.
     CHECK(r.fw.controller().state == h2wake::pico::State::Tracking);
+}
+
+TEST(e2e_test_button_sweeps_diagonal_and_returns_to_centre) {
+    Rig r;
+    run_loop(r.fw, r.hal, 2500);
+    r.hal.send("set pan min 30");
+    r.hal.send("set pan max 150");
+    r.hal.send("set tilt min 50");
+    r.hal.send("set tilt max 130");
+    r.hal.send("set pan direction -1");
+    run_loop(r.fw, r.hal, 50);
+    r.hal.uart_tx.clear();
+    r.link.enable_pose(true);
+    r.stream('N', false, 0, 3500);  // PONG, STAT and show arrive
+    PicoLink::Pose p = r.link.pose();
+    CHECK(p.valid && p.limits_known);
+    CHECK_NEAR(p.pan_min, 30, 1e-6);
+    CHECK_NEAR(p.tilt_max, 130, 1e-6);
+    SweepLimits lim{p.pan_min, p.pan_center, p.pan_max, p.tilt_min, p.tilt_center, p.tilt_max, p.pan_dir, p.tilt_dir};
+    SweepTest sweep;
+    double now = r.hal.now_ms() / 1000.0;
+    sweep.start(lim, p.pan, p.tilt, now);
+    double pan_lo = 999, pan_hi = -999, tilt_lo = 999, tilt_hi = -999;
+    bool saw_test = false;
+    while (sweep.active()) {
+        now = r.hal.now_ms() / 1000.0;
+        for (const std::string& c : sweep.tick(now)) r.link.request(c.c_str());
+        r.link.send_state('A', true, 0.5, 0.5, 0);  // a face: ignored during TEST
+        run_loop(r.fw, r.hal, 20);
+        const auto& ctl = r.fw.controller();
+        saw_test = saw_test || ctl.state == h2wake::pico::State::Test;
+        pan_lo = std::min(pan_lo, double(ctl.pan.angle));
+        pan_hi = std::max(pan_hi, double(ctl.pan.angle));
+        tilt_lo = std::min(tilt_lo, double(ctl.tilt.angle));
+        tilt_hi = std::max(tilt_hi, double(ctl.tilt.angle));
+        if (r.hal.now_ms() > 200000) break;
+    }
+    CHECK(saw_test);
+    CHECK(pan_lo < 31 && pan_hi > 149);    // full pan range
+    CHECK(tilt_lo < 51 && tilt_hi > 129);  // full tilt range
+    // Back at the origin when the sweep ends (tracking resumes right after).
+    CHECK_NEAR(r.fw.controller().pan.angle, 90, 2.0);
+    CHECK_NEAR(r.fw.controller().tilt.angle, 90, 2.0);
+    CHECK(r.fw.controller().state != h2wake::pico::State::Test);  // "end": tracking again
+    std::printf("    sweep %.1f s: pan %.0f..%.0f tilt %.0f..%.0f\n", sweep.duration(), pan_lo, pan_hi, tilt_lo,
+                tilt_hi);
 }

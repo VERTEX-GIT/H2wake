@@ -34,6 +34,7 @@
 #include "monitor.hpp"
 #include "device_view.hpp"
 #include "pico_link.hpp"
+#include "sweep_test.hpp"
 
 using namespace h2wake;
 
@@ -182,6 +183,39 @@ int main(int argc, char** argv) {
             else if (link) link->enable_pose(true);
         }
         cv::Mat panel, screen;
+        SweepTest sweep;
+        int panel_x = kWidth;           // where the panel starts in the window
+        static bool test_clicked = false;  // set by the mouse callback
+        if (show_device) {
+            cv::setMouseCallback(
+                kWindow,
+                [](int event, int x, int y, int, void* data) {
+                    if (event != cv::EVENT_LBUTTONUP) return;
+                    int px = *static_cast<int*>(data);
+                    if (DeviceView::test_button(kDeviceViewWidth, kHeight).contains(cv::Point(x - px, y))) test_clicked = true;
+                },
+                &panel_x);
+        }
+        auto toggle_test = [&](double now) {
+            if (!link) return;
+            if (sweep.active()) {
+                sweep.cancel();
+                link->request("center");
+                link->request("end");
+                LOG_I("h2wake", "TEST sweep stopped");
+                return;
+            }
+            PicoLink::Pose p = link->pose();
+            if (!p.valid || !p.limits_known) {
+                LOG_W("h2wake", "TEST: Pico angles/limits not known yet");
+                return;
+            }
+            SweepLimits lim{p.pan_min, p.pan_center, p.pan_max, p.tilt_min, p.tilt_center, p.tilt_max,
+                            p.pan_dir, p.tilt_dir};
+            sweep.start(lim, p.pan, p.tilt, now);
+            LOG_I("h2wake", "TEST sweep: pan %.0f..%.0f tilt %.0f..%.0f (%.0f s)", p.pan_min, p.pan_max, p.tilt_min,
+                  p.tilt_max, sweep.duration());
+        };
         auto present = [&](const cv::Mat& frame) {
             if (!show_device) {
                 cv::imshow(kWindow, frame);
@@ -197,7 +231,11 @@ int main(int argc, char** argv) {
                 pose.tilt_dir = p.tilt_dir;
                 pose.fan = p.fan;
                 pose.state = link->pico_state();
+                pose.test_ready = p.valid && p.limits_known;
             }
+            pose.test_running = sweep.active();
+            pose.test_progress = sweep.progress(monotonic());
+            panel_x = frame.cols;
             device.render(pose, kDeviceViewWidth, frame.rows, &panel);
             cv::hconcat(frame, panel, screen);
             cv::imshow(kWindow, screen);
@@ -246,6 +284,13 @@ int main(int argc, char** argv) {
                     present(canvas);
                 }
                 int key = cv::waitKey(1) & 0xFF;
+                if (show_device && (test_clicked || key == 't' || key == 'T')) {
+                    test_clicked = false;
+                    toggle_test(monotonic());
+                }
+                if (link) {
+                    for (const std::string& cmd : sweep.tick(monotonic())) link->request(cmd.c_str());
+                }
                 if (key == 'q' || key == 27) {
                     LOG_I("h2wake", "Quit key pressed");
                     break;
