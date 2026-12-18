@@ -393,6 +393,7 @@ TEST(pico_controller_resume_does_not_jump) {
     r.ctrl.on_target(1000, 1000, 10000);
     CHECK_EQ(r.pan.angle, before);
     r.ctrl.on_target(1000, 1000, 10070);
+    r.ctrl.tick(10070);
     CHECK(r.pan.angle > before);
 }
 
@@ -401,26 +402,28 @@ TEST(pico_controller_min_update_and_step_cap) {
     r.ctrl.on_target(1000, 0, 0);
     r.ctrl.on_target(1000, 0, 70);
     float angle = r.pan.angle;
-    CHECK(!r.ctrl.on_target(1000, 0, 80));
+    r.ctrl.on_target(1000, 0, 80);
     CHECK_EQ(r.pan.angle, angle);
 
     Rig s;
     s.ctrl.on_target(1000, 0, 0);
     s.ctrl.on_target(1000, 0, 300);
-    CHECK_NEAR(s.pan.angle, 90 + kMaxSpeedDps * kMaxStepMs / 1000.0, 1e-4);
+    s.ctrl.tick(300);
+    CHECK_EQ(s.pan.angle, 90.0f);
 }
 
 TEST(pico_controller_boot_ignores_targets) {
     Axis pan("pan", kPanDefaults), tilt("tilt", kTiltDefaults);
     Controller c(pan, tilt, 0);
-    CHECK(!c.on_target(1000, 1000, 10));
+    c.on_target(1000, 1000, 10);
     CHECK(c.state == State::Boot);
 }
 
 TEST(pico_controller_test_mode_timeout) {
     Rig r;
     r.ctrl.start_test(0, 1000);
-    CHECK(!r.ctrl.on_target(1000, 1000, 100));
+    r.ctrl.on_target(1000, 1000, 100);
+    CHECK(r.ctrl.state == State::Test);
     CHECK_EQ(r.pan.angle, 90.0f);
     r.ctrl.tick(1001);
     CHECK(r.ctrl.state == State::Hold);

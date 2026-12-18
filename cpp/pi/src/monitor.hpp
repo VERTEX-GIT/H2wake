@@ -22,7 +22,7 @@ public:
     virtual void poll() = 0;
 };
 
-// Protocol 3 state code for a status (NO CAMERA / AI ERROR -> N: fan off).
+// Protocol 4 state code for a status (NO CAMERA / AI ERROR -> N: fan off).
 char state_code(Status s);
 
 struct View {
@@ -60,6 +60,7 @@ private:
     std::string safe_reason_;
     bool warning_active_ = false;
     int drowsy_events_ = 0;
+    double last_sample_ = -1;
     double previous_time_ = -1, fps_ = 0;
 };
 

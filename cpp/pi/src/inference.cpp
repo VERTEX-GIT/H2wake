@@ -62,9 +62,8 @@ void InferenceWorker::run() {
                 continue;
             }
         }
-        if (!camera_.wait_frame(camera_seq, 0.25, &raw, &camera_seq)) continue;
-
         InferenceOutput out;
+        if (!camera_.wait_frame(camera_seq, 0.25, &raw, &camera_seq, &out.received)) continue;
         cv::flip(raw, mirrored, 1);
         if (mirrored.cols != width_ || mirrored.rows != height_)
             cv::resize(mirrored, out.frame, cv::Size(width_, height_));
@@ -109,6 +108,7 @@ bool InferenceWorker::wait_output(uint64_t after, double timeout, InferenceOutpu
                  [&] { return latest_.seq > after || stopping_; });
     if (latest_.seq <= after) return false;
     out->seq = latest_.seq;
+    out->received = latest_.received;
     out->ok = latest_.ok;
     out->error = latest_.error;
     out->ms = latest_.ms;

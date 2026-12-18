@@ -36,7 +36,7 @@ public:
     void stop();
 
     // Copies the newest frame newer than `after` into *out (waits up to timeout s).
-    bool wait_frame(uint64_t after, double timeout, cv::Mat* out, uint64_t* seq);
+    bool wait_frame(uint64_t after, double timeout, cv::Mat* out, uint64_t* seq, double* received = nullptr);
     double age() const;           // seconds since the last frame (inf if none)
     std::string error() const;
     int reopens() const;

@@ -74,13 +74,13 @@ TEST(e2e_drowsy_turns_fan_on_and_off) {
     CHECK(!r.fan());
 }
 
-TEST(e2e_pong_reports_protocol_3) {
+TEST(e2e_pong_reports_protocol_4) {
     Rig r;
     run_loop(r.fw, r.hal, 2500);
     r.stream('N', false, 0, 3000);  // pings go out every 2 s
     r.link.poll();
     CHECK(r.link.status() == PicoLink::Status::Ok);
-    CHECK_EQ(r.link.firmware(), std::string("3.1.0"));
+    CHECK_EQ(r.link.firmware(), std::string("4.0.0"));
     CHECK_EQ(r.link.stats().rx_bad, 0L);
 }
 
@@ -112,7 +112,7 @@ TEST(e2e_python_app_unframed_packets) {
         r.hal.send_raw("\nH D 120 -45 3\n");
         run_loop(r.fw, r.hal, 70);
     }
-    CHECK(r.fan());
+    CHECK(!r.fan());
     r.hal.send_raw("\nH A 120 -45 3\n");
     run_loop(r.fw, r.hal, 70);
     CHECK(!r.fan());

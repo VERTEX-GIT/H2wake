@@ -18,7 +18,9 @@ struct Settings {
     // 0 = centre the face in the image (original behaviour).
     double fan_aim_offset = 0;
     double inference_timeout = 3.0;
+    double max_frame_age = 0.30;
     double camera_timeout = 2.0;
+    bool calibrate_ear = false;
     bool headless = false;
     std::string log_dir = "logs";
     std::string log_level = "INFO";

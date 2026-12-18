@@ -6,11 +6,14 @@
 # 카메라: auto(CSI가 있으면 CSI, 없으면 USB 0번) / csi / USB 번호(0, 1, ...)
 camera = auto
 
-# Pico H UART 장치. 비워 두면 Pico(서보·팬·OLED)를 쓰지 않고 화면만 봅니다.
+# Pico 2 UART 장치. 비워 두면 Pico(서보·팬·OLED)를 쓰지 않고 화면만 봅니다.
 pico_port = /dev/serial0
 
 # 눈 감김 판정: EAR이 이 값보다 작으면 감은 것으로 봅니다. (0.05 ~ 0.5)
 ear_threshold = 0.20
+
+# 프레임 수신 후 최대 허용 지연(초)
+max_frame_age = 0.30
 
 # 두 눈을 이 시간(초) 이상 감고 있으면 DROWSY(졸음) → Pico가 팬을 켭니다. (0.2 ~ 10)
 drowsy_time = 1.5

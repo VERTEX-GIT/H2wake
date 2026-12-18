@@ -1,4 +1,4 @@
-// H2WAKE Pico H firmware -- portable core.  See core.hpp.
+// H2WAKE Pico 2 firmware -- portable core.  See core.hpp.
 #include "core.hpp"
 
 #include <cstdarg>
@@ -207,6 +207,7 @@ void SnapshotChannel::publish(const DisplaySnapshot& s) {
     H2_BARRIER();
     w0_ = w0;
     w1_ = s.count;
+    bad_ = s.bad;
     H2_BARRIER();
     seq_ = seq + 2;
 }
@@ -217,6 +218,7 @@ bool SnapshotChannel::read(DisplaySnapshot* out, int tries) const {
         H2_BARRIER();
         uint32_t w0 = w0_;
         uint32_t w1 = w1_;
+        uint32_t bad = bad_;
         H2_BARRIER();
         if ((before & 1u) || seq_ != before) continue;
         out->link = static_cast<LinkView>(w0 & 0xFF);
@@ -225,6 +227,7 @@ bool SnapshotChannel::read(DisplaySnapshot* out, int tries) const {
         out->controller = static_cast<OledController>((w0 >> 17) & 1u);
         out->fan = ((w0 >> 24) & 1u) != 0;
         out->count = w1;
+        out->bad = static_cast<uint16_t>(bad);
         return true;
     }
     return false;
@@ -293,23 +296,33 @@ void Controller::on_packet(uint32_t now_ms) {
     }
 }
 
-bool Controller::on_target(int x, int y, uint32_t now_ms) {
-    if (state == State::Test || state == State::Boot) return false;
-    int32_t elapsed = 0;
-    if (has_target) {
-        elapsed = ticks_diff(now_ms, last_target_ms);
-        if (state == State::Tracking && elapsed < kMinUpdateMs) return false;
-        if (state != State::Tracking) elapsed = 0;  // resume: do not integrate the gap
+bool Controller::Motion::step(Axis& axis, int target) {
+    constexpr float dt = kControlMs / 1000.0f;
+    filtered += .4f * (target - filtered);
+    float mag = std::fabs(filtered);
+    active = mag > (active ? 65 : kDeadZone);
+    float demand = active ? (mag - 65) / 935 * kMaxSpeedDps : 0;
+    if (filtered < 0) demand = -demand;
+    speed += clamp(demand - speed, -kAcceleration * dt, kAcceleration * dt);
+    float before = axis.angle;
+    axis.angle = clamp(before + axis.direction() * speed * dt, axis.minimum(), axis.maximum());
+    return before != axis.angle;
+}
+
+void Controller::on_target(int x, int y, uint32_t now_ms) {
+    if (state == State::Test || state == State::Boot) return;
+    if (state != State::Tracking || ticks_diff(now_ms, last_target_ms) > kDriveFreshMs) {
+        x_motion_ = {};
+        y_motion_ = {};
+        control_ms_ = now_ms;
     }
+    x_ = x;
+    y_ = y;
     has_target = true;
     last_target_ms = now_ms;
     pan.cancel_goal();
     tilt.cancel_goal();
     enter(State::Tracking, now_ms, "face");
-    if (elapsed > kMaxStepMs) elapsed = kMaxStepMs;
-    bool a = pan.track_step(x, elapsed);
-    bool b = tilt.track_step(y, elapsed);
-    return a || b;
 }
 
 void Controller::start_test(uint32_t now_ms, int32_t timeout_ms) {
@@ -363,6 +376,13 @@ bool Controller::tick(uint32_t now_ms) {
         case State::Tracking:
             if (ticks_diff(now_ms, last_target_ms) >= kTargetStaleMs) {
                 enter(State::Hold, now_ms, link_up ? "no face" : "link lost");
+            } else if (ticks_diff(now_ms, last_target_ms) <= kDriveFreshMs &&
+                       ticks_diff(now_ms, control_ms_) >= kControlMs) {
+                // Skip missed ticks after a stall. Never catch up with a large motion.
+                control_ms_ += (ticks_diff(now_ms, control_ms_) / kControlMs) * kControlMs;
+                bool a = x_motion_.step(pan, x_);
+                bool b = y_motion_.step(tilt, y_);
+                return a || b;
             }
             break;
         case State::Hold:
@@ -567,24 +587,29 @@ void Firmware::read_uart(uint32_t now) {
         if (!line) continue;
         char tmp[kMaxLineLength + 1];
         std::snprintf(tmp, sizeof(tmp), "%s", line);
-        char* payload = proto::unframe(tmp, true);
-        if (!payload) {
-            // The Python Pi app on main sends "H ..." without a checksum.
-            // Accept exactly that (and nothing else) unframed.
-            std::snprintf(tmp, sizeof(tmp), "%s", line);
+        if (tmp[0] == 'H' && tmp[1] == ' ') {
             proto::HostState st;
-            if (!std::strchr(tmp, '*') && tmp[0] == 'H' && proto::parse_state(tmp, &st)) {
-                ++stats_.rx_ok;
-                ++stats_.unframed;
-                if (!unframed_logged_) {
-                    unframed_logged_ = true;
-                    log("unframed H packets (no checksum) from the Pi: accepted");
-                }
-                ctrl_.on_packet(now);
-                handle_state(st, now);
-            } else {
+            uint16_t seq;
+            if (!proto::decode_state(tmp, &st, &seq)) {
                 ++stats_.rx_bad;
+                continue;
             }
+            uint16_t advance = uint16_t(seq - last_seq_);
+            if (have_seq_ && ticks_diff(now, last_host_ms_) < kLinkTimeoutMs &&
+                (!advance || advance >= 0x8000)) {
+                ++stats_.rx_bad;
+                continue;
+            }
+            last_seq_ = seq;
+            have_seq_ = true;
+            ++stats_.rx_ok;
+            ctrl_.on_packet(now);
+            handle_state(st, now);
+            continue;
+        }
+        char* payload = proto::unframe(tmp, true);
+        if (!payload || (payload[0] == 'H' && payload[1] == ' ')) {
+            ++stats_.rx_bad;
             continue;
         }
         ++stats_.rx_ok;
@@ -640,7 +665,7 @@ void Firmware::handle_payload(char* payload, uint32_t now, Channel channel) {
     if (pending_bootsel_) {
         pending_bootsel_ = false;
         safe_shutdown();
-        hal_.reboot_bootsel();  // does not return on the RP2040
+        hal_.reboot_bootsel();  // does not return on the RP2350
         halted_ = true;
     }
 }
@@ -652,10 +677,10 @@ void Firmware::handle_state(const proto::HostState& st, uint32_t now) {
     last_host_ms_ = now;
     if (st.face) {
         ++stats_.targets;
-        if (ctrl_.on_target(st.x, st.y, now)) write_servos();
+        ctrl_.on_target(st.x, st.y, now);
+    } else if (ctrl_.state == State::Tracking) {
+        ctrl_.enter(State::Hold, now, st.code == 'S' ? "stopped" : "no face");
     }
-    // No face (N/S): nothing to do -- the controller goes TRACKING -> HOLD
-    // after kTargetStaleMs and RETURNs to center after kReturnAfterMs.
     update_fan(now);
 }
 
@@ -890,7 +915,7 @@ void Firmware::handle_command(char* text, uint32_t now, char* reply, size_t cap)
     }
     if (is("bootsel")) {
         pending_bootsel_ = true;
-        std::snprintf(reply, cap, "OK rebooting into BOOTSEL (USB drive RPI-RP2); fan off, servos released");
+        std::snprintf(reply, cap, "OK rebooting into BOOTSEL (USB drive BOOTSEL); fan off, servos released");
         return;
     }
     std::snprintf(reply, cap, "ERR unknown command %s ('help')", cmd);
@@ -955,6 +980,7 @@ void Firmware::update_fan(uint32_t now) {
 DisplaySnapshot Firmware::snapshot(uint32_t now) const {
     DisplaySnapshot d;
     d.count = host_.count;
+    d.bad = stats_.rx_bad > 9999 ? 9999 : stats_.rx_bad;
     d.fan = fan_on_;
     if (!ctrl_.has_packet) {
         d.link = LinkView::Wait;

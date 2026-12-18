@@ -1,11 +1,23 @@
 # H2WAKE 배포 가이드 (C++ 최종본)
 
-Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico H가 서보 거치대·팬·OLED를 구동합니다. 이 문서는 **C++ 버전**을 기준으로 설치부터 시연 당일까지의 절차를 설명합니다.
+Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico 2가 서보 거치대·팬·OLED를 구동합니다. 이 문서는 **C++ 버전**을 기준으로 설치부터 시연 당일까지의 절차를 설명합니다.
 
 > **실행 파일은 두 개입니다**
-> - **Pico H 펌웨어:** `h2wake_pico.uf2` 파일 하나입니다. MicroPython과 Thonny는 필요 없습니다. 미리 빌드한 파일은 `cpp/pico/prebuilt/`에 있습니다.
-> - **Pi 4B 앱:** `cpp/build/h2wake`입니다. `scripts/install_cpp.sh`로 빌드하고 `scripts/run.sh`로 실행합니다.
-> - 저장소 루트의 `main.py`, `pico/*.py`는 이전 Python 버전이며 예비용입니다. C++ Pico 펌웨어는 Python Pi 앱(`main.py`)이 보내는 패킷도 받으므로, 문제가 생기면 Pi 쪽만 Python으로 돌릴 수 있습니다.
+> - **Pico 2 펌웨어:** `h2wake_pico.uf2` 파일 하나입니다. MicroPython과 Thonny는 필요 없습니다. Pi에서 `scripts/install_cpp.sh --with-pico`로 빌드합니다.
+> - Pi 앱은 `scripts/run.sh`로 실행합니다. 두 장치 모두 v4로 업데이트하세요.
+
+## 개인별 EAR 보정 및 초기 시험
+
+기존 앱을 종료하고 `cpp/build/h2wake --calibrate-ear`를 실행합니다. 보정 중에는 UART를 열지 않습니다.
+평소 거리와 조명에서 양쪽 눈을 자연스럽게 뜨고 카메라를 바라보세요. 표본 40개에서 양쪽 EAR 중 작은 값의 중앙값에 0.70을 곱해 추천합니다.
+추천값은 자동 저장되지 않습니다. 눈을 뜬 값보다 0.03 이상 낮고 눈을 감은 값보다 높은지 확인한 뒤 `h2wake.conf`의 `ear_threshold`에 입력하세요.
+닫힘 기준은 설정값, 열림 기준은 설정값 + 0.03입니다. 얼굴이 사라지면 팬 명령을 끄고 200ms 이내 누락 구간은 감김 시간에서 제외합니다.
+두 눈을 0.5초간 뜨면 다음 사건을 셉니다. 장시간 얼굴이 사라져도 눈 뜸을 확인하기 전에는 새 횟수를 추가하지 않습니다.
+
+`max_frame_age` 기본값은 0.30초입니다. Pi에서 영상을 읽은 직후부터 결과를 소비할 때까지 측정하므로 센서 노출과 드라이버 내부 대기는 포함하지 않습니다.
+서보 추적은 20ms 주기이며 EMA 계수 0.4, 최대 속도 28°/s, 가속도 제한 112°/s²입니다. 좌표 갱신이 220ms 넘게 끊기면 적분을 중단합니다.
+처음에는 팬과 서보 전원을 분리하고 신호를 확인하세요. 이후 한 축씩 방향과 기계적 한계를 확인하고 마지막에 팬을 연결하세요.
+OLED 제목 옆 ERR는 잘못된 수신 패킷 수이며 최대 9999까지 표시합니다.
 
 ## 목차
 
@@ -16,7 +28,7 @@ Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico H가 서보 거치�
 5. Pi 4B UART 활성화
 6. 카메라 연결
 7. Pi 4B 앱 설치
-8. Pico H 펌웨어 설치 (UF2, BOOTSEL, 백업)
+8. Pico 2 펌웨어 설치 (UF2, BOOTSEL, 백업)
 9. 서보 캘리브레이션과 OLED 설정
 10. 실행과 자동 시작
 11. 단계별 테스트
@@ -33,7 +45,7 @@ Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico H가 서보 거치�
             │  얼굴·눈 인식 → EAR → 졸음 판정
             │  UART 115200 8N1, 70 ms마다 + 상태가 바뀌면 즉시
             ▼  "H <상태> <x> <y> <졸음 횟수>*체크섬"
-         Pico H (h2wake_pico.uf2)
+         Pico 2 (h2wake_pico.uf2)
             ├─ core0: 패킷 수신 → 좌우·상하 서보 추적, 상태 D(졸음)이면 팬 ON
             └─ core1: I2C OLED에 상태 표시
 ```
@@ -46,7 +58,7 @@ Raspberry Pi 4B가 카메라로 졸음을 판정하고, Pico H가 서보 거치�
 
 | 구분 | 항목 |
 | --- | --- |
-| 보드 | Raspberry Pi 4B (64비트 Raspberry Pi OS Bookworm 이상), Raspberry Pi Pico H |
+| 보드 | Raspberry Pi 4B (64비트 Raspberry Pi OS Bookworm 이상), Raspberry Pi Pico 2 |
 | 카메라 | USB 웹캠 또는 CSI 카메라 모듈 |
 | 출력 | 위치 제어 서보 2개(좌우·상하), 팬과 3.3V 입력 팬 드라이버(로직 레벨 MOSFET 모듈 권장) |
 | 표시 | 128×64 I2C OLED (SSD1309 기본, SSD1306도 지원) |
@@ -63,7 +75,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
 - **Pi 4B 헤더:** USB 포트를 아래로 둘 때 왼쪽 위가 1번(3.3V)이고 그 오른쪽이 2번(5V)입니다.
 - **Pico:** USB 커넥터를 위로 두고 윗면을 볼 때 왼쪽 위가 1번(GP0), 오른쪽 위가 40번(VBUS)입니다.
 
-### Pi 4B ↔ Pico H
+### Pi 4B ↔ Pico 2
 
 | 출발 | 도착 | 용도 | 필수 |
 | --- | --- | --- | --- |
@@ -76,7 +88,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
 - 응답선(GPIO15)이 없어도 추적·팬·OLED는 동작합니다. 다만 Pi 화면 아래쪽에 `PICO OK`가 표시되지 않습니다.
 - 이전 버전에서 쓰던 **Pi GPIO17 → Pico GP16 팬 신호선은 더 이상 쓰지 않습니다.** 연결되어 있어도 문제는 없지만, 빼 두는 것을 권장합니다.
 
-### Pico H ↔ 주변 장치
+### Pico 2 ↔ 주변 장치
 
 | Pico 핀 | 연결 | 비고 |
 | --- | --- | --- |
@@ -94,7 +106,7 @@ Pi에 설치할 소프트웨어는 `scripts/install_cpp.sh`가 자동으로 받�
 - OLED의 SDA·SCL 풀업이 5V에 연결된 모듈은 쓰지 않습니다. 모든 신호는 3.3V 로직입니다.
 
 ```text
- Raspberry Pi 4B                Pico H                         주변 장치
+ Raspberry Pi 4B                Pico 2                         주변 장치
  pin 8  GPIO14 TXD ───────────▶ pin 2  GP1 (UART RX)
  pin 10 GPIO15 RXD ◀─────────── pin 1  GP0 (UART TX)
  pin 6  GND ─────────────────── pin 3  GND
@@ -149,8 +161,7 @@ ls -l /dev/serial0         # serial0 -> ttyS0 이 보이면 정상
 ```sh
 git clone https://github.com/VERTEX-GIT/H2wake.git ~/H2wake
 cd ~/H2wake
-scripts/install_cpp.sh               # 처음 실행 15~25분, 다시 실행하면 1분 이내
-scripts/install_cpp.sh --with-pico   # Pico UF2도 직접 빌드할 때 (Pico SDK를 받음)
+scripts/install_cpp.sh --with-pico   # Pico 2와 Pi 앱 동시 빌드
 ```
 
 스크립트가 하는 일:
@@ -161,7 +172,7 @@ scripts/install_cpp.sh --with-pico   # Pico UF2도 직접 빌드할 때 (Pico SD
 
 이 스크립트는 Pico 플래싱, 부팅 설정 변경, 서보·팬 구동을 **하지 않습니다.** 여러 번 실행해도 안전합니다. AI 모델(`cpp/models/*.onnx`)은 저장소에 들어 있어 인터넷 없이도 실행됩니다.
 
-## 8. Pico H 펌웨어 설치 (UF2, BOOTSEL, 백업)
+## 8. Pico 2 펌웨어 설치 (UF2, BOOTSEL, 백업)
 
 ### 8-1. 백업 후 플래시 (권장)
 
@@ -172,7 +183,7 @@ scripts/pico_flash_cpp.sh --backup-only   # 현재 Pico 플래시 전체를 back
 scripts/pico_flash_cpp.sh                 # 백업 → "y" 확인 → 플래시 → 재부팅
 ```
 
-- UF2 파일은 `cpp/pico/build/h2wake_pico.uf2`가 있으면 그것을 쓰고, 없으면 `cpp/pico/prebuilt/h2wake_pico.uf2`를 씁니다.
+- `cpp/pico/build-pico2/h2wake_pico.uf2`를 사용합니다. RP2040 이미지는 거부합니다.
 - Pico가 H2WAKE 펌웨어로 동작 중이면 picotool이 BOOTSEL로 자동 전환합니다. 자동 전환이 안 되면 아래 8-2처럼 BOOTSEL 모드로 연결한 뒤 다시 실행합니다.
 - `y`를 입력하기 전에는 아무것도 덮어쓰지 않습니다.
 - 복구: `picotool load -x backup/pico-<시각>/pico-flash.uf2 -f`
@@ -180,7 +191,7 @@ scripts/pico_flash_cpp.sh                 # 백업 → "y" 확인 → 플래시 
 ### 8-2. BOOTSEL 모드와 수동 설치
 
 1. Pico의 **BOOTSEL** 버튼을 누른 채 USB 케이블을 꽂고, 1초 뒤 버튼을 뗍니다.
-2. PC나 Pi에 `RPI-RP2` 드라이브가 나타납니다.
+2. PC나 Pi에 BOOTSEL 드라이브가 나타납니다.
 3. `h2wake_pico.uf2`를 드라이브에 복사하면 Pico가 자동으로 재부팅합니다.
 
 C++ 펌웨어가 동작 중이면 USB 콘솔에서 `bootsel` 명령으로도 BOOTSEL에 들어갈 수 있습니다(9장). 이전 MicroPython 버전으로 돌아가려면 MicroPython UF2를 같은 방법으로 올리고 `pico/*.py`를 Thonny로 복사합니다.
@@ -301,7 +312,7 @@ scripts/install_autostart.sh    # 데스크톱 로그인 10초 뒤 자동 시작
 ## 13. 시연 당일 체크리스트
 
 **전날**
-- [ ] `git pull` → `scripts/install_cpp.sh` → 테스트 통과
+- [ ] `git pull` → `scripts/install_cpp.sh --with-pico` → 테스트 통과
 - [ ] Pico 백업(`scripts/pico_flash_cpp.sh --backup-only`)과 UF2를 USB 메모리에도 복사
 - [ ] 캘리브레이션 `save` 완료, 재부팅 뒤에도 유지되는지 확인
 - [ ] 11장 1~7단계 전체 통과
@@ -314,22 +325,18 @@ scripts/install_autostart.sh    # 데스크톱 로그인 10초 뒤 자동 시작
 
 **문제가 생기면**
 - 앱 재시작: `Q` → `scripts/run.sh`
-- Pi 쪽만 Python으로 실행: `python3 main.py --camera 0 --pico-port /dev/serial0`
-  - C++ Pico 펌웨어는 Python 앱의 패킷도 받습니다.
-  - Python 앱은 저장소의 원래 Python 설치 절차가 끝나 있어야 합니다.
+- UART 버전 불일치 시 양쪽 모두 v4인지 확인하세요.
 - Pico 복구: BOOTSEL → 백업 UF2
 
 ## 14. 부록: 프로토콜·안전 상태·코어 분할
 
-### UART 프로토콜 3
+### UART 프로토콜 4
 
-`H <code> <x> <y> <count>*XX`
-- **code:** N(얼굴 없음), I(EAR 확인 불가), O(한쪽 눈), C(두 눈 감음), A(깨어 있음), D(졸음), S(종료)
-- **x, y:** 얼굴 위치 −1000~1000(미러링 해제 기준). 얼굴이 없으면 `2000 2000`
-- **count:** 졸음 횟수
-- **XX:** 체크섬. payload 바이트를 XOR한 값(16진수 2자리)
-- **기타 메시지:** Pi는 2초마다 `P`(ping)를 보내고 Pico는 `PONG fw=… proto=3 state=…`로 답합니다. `S`를 보내면 `STAT …`로 답합니다.
-- **체크섬 없는 패킷:** Pico는 `*XX`가 없는 `H` 줄(Python 앱 형식)도 받습니다. 범위를 엄격히 검사하므로 잘못된 줄은 버립니다.
+상태 패킷 `H <code> <x> <y> <count> <seq>*CCCC`의 끝에 LF를 붙입니다.
+코드는 N(얼굴 없음), I(판정 불가), O(한쪽 감김), C(두 눈 감김), A(깨어 있음), D(졸음), S(종료)입니다.
+좌표는 −1000~1000이며 N과 S는 2000 2000입니다. CCCC는 H부터 seq 끝까지의 CRC-16/CCITT-FALSE입니다.
+seq는 0~65535로 순환합니다. 중복·역순 상태는 버리고 유효 상태가 1.2초간 없으면 다음 유효 패킷으로 재동기화합니다.
+진단용 P, S, X 명령과 응답은 기존 XOR 형식을 유지합니다. UART 상태 패킷에는 구버전 예외를 허용하지 않습니다.
 
 ### 안전 상태
 
@@ -339,7 +346,7 @@ scripts/install_autostart.sh    # 데스크톱 로그인 10초 뒤 자동 시작
 | AI 추론 오류·지연(3초) | 화면 `AI ERROR`, `N` 전송, 모델 다시 로드 | 팬 OFF, 추적 정지, 5초 뒤 서보 중앙 복귀 |
 | 추론이 계속 멈춤 | 종료 코드 1 → run.sh가 재시작 | 패킷이 끊기므로 1.2초 뒤 팬 OFF |
 | Pi 앱 정상 종료 | `S` 전송 | 팬 OFF, OLED `STOPPED` |
-| Pi 앱 충돌·UART 단선 | — | 1.2초 뒤 팬 OFF, 서보는 마지막 위치 유지, OLED `LOST` |
+| Pi 앱 충돌·UART 단선 | — | 1.2초 뒤 팬 OFF, 좌표가 끊긴 뒤 400ms에 HOLD, 이후 5초 뒤 중앙 복귀, OLED `LOST` |
 | Pico 펌웨어 오류 | — | 팬 OFF, 서보 신호 LOW, 워치독 재부팅 |
 | OLED 고장·미연결 | — | core1만 영향을 받고 서보·팬은 계속 동작 |
 

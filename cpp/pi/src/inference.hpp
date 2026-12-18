@@ -19,6 +19,7 @@
 namespace h2wake {
 
 struct InferenceOutput {
+    double received = -1;  // steady clock, host frame acquisition
     uint64_t seq = 0;          // output counter
     cv::Mat frame;             // mirrored, resized frame the result belongs to
     FaceResult result;

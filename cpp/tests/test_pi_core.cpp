@@ -149,7 +149,7 @@ struct LinkRig {
                   },
                   [this] { return t; }};
     int count(const std::string& payload) {
-        std::string needle = "\n" + payload + "*";
+        std::string needle = "\n" + payload + (payload[0] == 'H' ? " " : "*");
         int n = 0;
         for (size_t p = wire.written.find(needle); p != std::string::npos; p = wire.written.find(needle, p + 1)) ++n;
         return n;
@@ -181,9 +181,9 @@ TEST(link_packets_are_framed_and_parse_on_pico) {
     std::string line = r.wire.written.substr(at + 1, r.wire.written.find('\n', at + 1) - at - 1);
     std::vector<char> buf(line.begin(), line.end());
     buf.push_back('\0');
-    char* payload = proto::unframe(buf.data());
-    proto::HostState st;
-    CHECK(payload && proto::parse_state(payload, &st));
+    uint16_t seq;
+    proto::HostState st{};
+    CHECK(proto::decode_state(buf.data(), &st, &seq));
     CHECK(st.code == 'C' && st.face && st.x == -90 && st.y == 90 && st.count == 7u);
 }
 
@@ -250,4 +250,39 @@ TEST(link_read_error_reconnects) {
     r.wire.fail_read = true;
     r.link.poll();
     CHECK(r.link.status() == PicoLink::Status::Offline);
+}
+
+TEST(episode_gap_is_not_eye_closure_or_rearm) {
+    DrowsinessDetector d;
+    int count = 0;
+    for (int i = 0; i <= 34; ++i) {
+        auto a = i == 16 ? d.no_face(1.6) : d.update(.1, .1, i / 10.);
+        count += d.new_episode();
+        if (i == 16) CHECK(!a.drowsy());
+        if (i == 17) CHECK(a.drowsy());
+    }
+    CHECK_EQ(count, 1);
+    for (int i = 35; i <= 41; ++i) d.update(.31, .31, i / 10.);
+    for (int i = 42; i <= 57; ++i) d.update(.1, .1, i / 10.);
+    CHECK(d.new_episode());
+}
+
+TEST(gap_subtracted_hysteresis_and_timeout) {
+    DrowsinessDetector d;
+    d.update(.1, .1, 0);
+    d.update(.21, .21, .1);
+    d.no_face(.2);
+    CHECK_NEAR(d.update(.21, .21, .3).closed_duration, .1, 1e-6);
+    CHECK(d.update(.24, .24, .4).status == Status::Awake);
+    d.update(.1, .1, .5);
+    d.no_face(.6);
+    CHECK_EQ(d.update(.1, .1, .9).closed_duration, 0.);
+}
+
+TEST(open_eye_median_calibration) {
+    EarCalibration cal;
+    CHECK(!cal.add(NAN, .3));
+    CHECK(!cal.add(.04, .3));
+    for (int i = 0; i < 39; ++i) CHECK(!cal.add(.30, .32));
+    CHECK_NEAR(cal.add(.4, .4).value_or(-1), .21, 1e-6);
 }

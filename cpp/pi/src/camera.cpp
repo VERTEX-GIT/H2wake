@@ -198,22 +198,24 @@ void CameraStream::run() {
             continue;
         }
         fails = 0;
+        const double received = monotonic();
         {
             std::lock_guard<std::mutex> lock(mu_);
             std::swap(latest_, frame);  // no copy: buffers rotate
             ++seq_;
-            frame_time_ = monotonic();
+            frame_time_ = received;
         }
         cv_.notify_all();
     }
 }
 
-bool CameraStream::wait_frame(uint64_t after, double timeout, cv::Mat* out, uint64_t* seq) {
+bool CameraStream::wait_frame(uint64_t after, double timeout, cv::Mat* out, uint64_t* seq, double* received) {
     std::unique_lock<std::mutex> lock(mu_);
     cv_.wait_for(lock, std::chrono::duration<double>(timeout), [&] { return seq_ > after || stopping_; });
     if (seq_ <= after) return false;
     latest_.copyTo(*out);
     *seq = seq_;
+    if (received) *received = frame_time_;
     return true;
 }
 

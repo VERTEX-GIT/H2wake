@@ -1,19 +1,7 @@
 // H2WAKE UART line protocol, shared by the Pico firmware and the Pi app.
 //
-// One ASCII message per line: "<payload>*<XX>\n", XX = XOR of the payload
-// bytes in upper-case hex.
-//
-// Protocol 3 (Pi -> Pico state packet, drives servos, fan and OLED):
-//   H <code> <x> <y> <count>
-//     code  N no face, I invalid EAR, O one eye closed, C eyes closed,
-//           A awake, D drowsy (fan ON), S stopped
-//     x, y  face offset -1000..1000 (unmirrored), or 2000 2000 for N / S
-//     count drowsy episodes since the Pi app started
-// The same packet without "*XX" is what the MicroPython Pi app on main
-// (pico_tracking.py) sends; the Pico accepts it too.
-// Other messages: P -> PONG, S -> STAT, X <cmd> (calibration/test), OK/ERR/LOG.
-//
-// Header-only, no heap allocation, no exceptions: usable on the RP2040.
+// Protocol 4: H code x y count seq*CCCC, CRC-16/CCITT-FALSE.
+// P/S queries, console commands and replies retain the diagnostic XOR format.
 #pragma once
 
 #include <cmath>
@@ -24,7 +12,7 @@
 
 namespace h2wake::proto {
 
-constexpr int kVersion = 3;
+constexpr int kVersion = 4;
 constexpr int kNoFace = 2000;
 constexpr uint32_t kMaxCount = 999999;  // parse_int takes up to 6 digits
 constexpr int kTargetMax = 1000;
@@ -253,6 +241,45 @@ inline bool parse_state(const char* payload, HostState* out) {
 
 // Builds the state payload. Without a face the code becomes N (or stays S)
 // and the position is sent as 2000 2000.
+inline uint16_t crc16(const char* data, size_t n) {
+    uint16_t crc = 0xffff;
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= uint16_t(uint8_t(data[i])) << 8;
+        for (int j = 0; j < 8; ++j)
+            crc = uint16_t((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
+    }
+    return crc;
+}
+
+inline size_t state_frame(const char* payload, uint16_t seq, char* out, size_t cap) {
+    int n = std::snprintf(out, cap, "\n%s %u", payload, unsigned(seq));
+    if (n < 1 || size_t(n) + 7 > cap) return 0;
+    unsigned crc = crc16(out + 1, n - 1);
+    std::snprintf(out + n, 7, "*%04X\n", crc);
+    return size_t(n) + 6;
+}
+
+// Destructive parse of one complete line, without LF.
+inline bool decode_state(char* line, HostState* state, uint16_t* seq) {
+    char* star = std::strchr(line, '*');
+    if (!star || std::strlen(star + 1) != 4) return false;
+    unsigned crc = 0;
+    for (int i = 1; i <= 4; ++i) {
+        int digit = hex_value(star[i]);
+        if (digit < 0) return false;
+        crc = crc * 16 + digit;
+    }
+    if (crc != crc16(line, star - line)) return false;
+    *star = 0;
+    char* split_at = std::strrchr(line, ' ');
+    int id;
+    if (!split_at || split_at[1] < '0' || split_at[1] > '9' ||
+        !parse_int(split_at + 1, star - split_at - 1, &id) || id > 65535) return false;
+    *split_at = 0;
+    *seq = uint16_t(id);
+    return parse_state(line, state);
+}
+
 inline void state_payload(char code, bool face, double x_error, double y_error, uint32_t count,
                           char* out, size_t cap) {
     if (count > kMaxCount) count = kMaxCount;

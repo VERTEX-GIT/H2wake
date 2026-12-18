@@ -1,6 +1,7 @@
-// Eye aspect ratio and drowsiness decision (same rules as drowsiness.py).
+// Eye aspect ratio and drowsiness decision.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -55,43 +56,83 @@ struct Assessment {
     bool drowsy() const { return status == Status::Drowsy; }
 };
 
+// Optional open-eye calibration, run without an output link. Discard blinks
+// and report a suggestion only; never overwrite a user's configuration.
+class EarCalibration {
+    std::array<double, 40> samples_{};
+    size_t used_ = 0;
+public:
+    std::optional<double> add(double left, double right) {
+        if (!std::isfinite(left) || !std::isfinite(right)) return {};
+        double low = std::min(left, right);
+        if (low < .12 || std::max(left, right) > .55) return {};
+        samples_[used_++] = low;
+        if (used_ != samples_.size()) return {};
+        used_ = 0;
+        std::sort(samples_.begin(), samples_.end());
+        return .70 * (samples_[19] + samples_[20]) / 2;
+    }
+};
+
+// An episode survives brief observation loss. Only observed closed intervals
+// count toward the alarm. A missing observation always silences the fan.
 class DrowsinessDetector {
 public:
-    DrowsinessDetector(double threshold = 0.20, double drowsy_time = 1.5, double max_gap = 0.5)
+    DrowsinessDetector(double threshold = .20, double drowsy_time = 1.5, double max_gap = .5)
         : threshold_(threshold), drowsy_time_(drowsy_time), max_gap_(max_gap) {}
-
-    void reset() { closed_since_.reset(); }
-    double threshold() const { return threshold_; }
-
-    Assessment no_face(double now) {
-        gap(now);
-        closed_since_.reset();
-        return {Status::NoFace, 0};
+    void reset() {
+        duration_ = 0;
+        new_event_ = false;
+        last_ = missing_ = open_since_ = -1;
+        left_ = right_ = was_closed_ = false;
     }
+    double threshold() const { return threshold_; }
+    bool new_episode() const { return new_event_; }
+    Assessment no_face(double now) { return missing(now, Status::NoFace); }
 
     Assessment update(double left, double right, double now) {
-        gap(now);
-        if (!std::isfinite(left) || !std::isfinite(right)) {
-            closed_since_.reset();
-            return {Status::InvalidEar, 0};
+        if (!std::isfinite(left) || !std::isfinite(right))
+            return missing(now, Status::InvalidEar);
+        if (last_ >= 0 && (now < last_ || now - last_ > max_gap_)) reset();
+        if (missing_ >= 0 && now - missing_ > .200001) reset();
+        new_event_ = false;
+        left_ = left < threshold_ + (left_ ? .03 : 0);
+        right_ = right < threshold_ + (right_ ? .03 : 0);
+        const bool closed = left_ && right_;
+        if (closed) {
+            if (was_closed_ && missing_ < 0) duration_ += now - last_;
+            open_since_ = -1;
+        } else {
+            duration_ = 0;
+            if (left_ || right_ || left < threshold_ + .03 || right < threshold_ + .03)
+                open_since_ = -1;
+            else {
+                if (open_since_ < 0) open_since_ = now;
+                if (now - open_since_ >= .5) latched_ = false;
+            }
         }
-        bool lc = left < threshold_, rc = right < threshold_;
-        if (lc && rc) {
-            if (!closed_since_) closed_since_ = now;
-            double duration = now - *closed_since_;
-            return {duration >= drowsy_time_ ? Status::Drowsy : Status::EyesClosed, duration};
-        }
-        closed_since_.reset();
-        return {(lc || rc) ? Status::OneEyeClosed : Status::Awake, 0};
+        last_ = now;
+        missing_ = -1;
+        was_closed_ = closed;
+        if (!closed) return {(left_ || right_) ? Status::OneEyeClosed : Status::Awake, 0};
+        if (duration_ + 1e-9 < drowsy_time_) return {Status::EyesClosed, duration_};
+        new_event_ = !latched_;
+        latched_ = true;
+        return {Status::Drowsy, duration_};
     }
 
 private:
-    void gap(double now) {
-        if (previous_ && now - *previous_ > max_gap_) closed_since_.reset();
-        previous_ = now;
+    Assessment missing(double now, Status status) {
+        if (missing_ < 0) missing_ = now;
+        if (now - missing_ > .200001) reset();
+        open_since_ = -1;
+        new_event_ = false;
+        return {status, 0};
     }
     double threshold_, drowsy_time_, max_gap_;
-    std::optional<double> closed_since_, previous_;
+    double duration_ = 0, last_ = -1, missing_ = -1, open_since_ = -1;
+    bool left_ = false, right_ = false, was_closed_ = false;
+    bool latched_ = false, new_event_ = false;
 };
 
 }  // namespace h2wake

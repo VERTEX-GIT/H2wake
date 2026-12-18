@@ -1,8 +1,8 @@
-// H2WAKE Pico H firmware -- RP2040 hardware layer and entry point.
+// H2WAKE Pico 2 firmware -- RP2350 hardware layer and entry point.
 //
 //     +------------------------------------------------------------------+
-//     |  THIS RUNS ON THE PICO H (RP2040), NOT ON THE RASPBERRY PI 4B.   |
-//     |  Flash h2wake_pico.uf2 via BOOTSEL (RPI-RP2 drive).              |
+//     |  THIS RUNS ON THE PICO 2 (RP2350), NOT ON THE RASPBERRY PI 4B.   |
+//     |  Flash h2wake_pico.uf2 via BOOTSEL (BOOTSEL drive).              |
 //     +------------------------------------------------------------------+
 //
 // core0: UART0 (GP0 TX / GP1 RX, 115200 8N1, RX interrupt -> ring buffer),
@@ -102,7 +102,17 @@ volatile uint32_t g_rx_head = 0;  // written by the IRQ
 volatile uint32_t g_rx_tail = 0;  // written by core0 main loop
 volatile uint32_t g_rx_error = 0;
 
+// TX producer runs on core0. IRQ is the only consumer; no waiting for FIFO space.
+constexpr uint32_t kTxSize = 2048;
+uint8_t tx_bytes[kTxSize];
+volatile uint32_t tx_head = 0, tx_tail = 0, tx_drops = 0;
+
 void __not_in_flash_func(uart_rx_irq)() {
+    while (tx_tail != tx_head && uart_is_writable(uart0)) {
+        uart_get_hw(uart0)->dr = tx_bytes[tx_tail % kTxSize];
+        tx_tail = tx_tail + 1;
+    }
+    if (tx_tail == tx_head) uart_set_irqs_enabled(uart0, true, false);
     while (uart_is_readable(uart0)) {
         uint32_t dr = uart_get_hw(uart0)->dr;
         uint8_t byte = static_cast<uint8_t>(dr & 0xFF);
@@ -130,6 +140,7 @@ void uart_setup() {
     gpio_set_function(kUartTxGpio, GPIO_FUNC_UART);
     gpio_set_function(kUartRxGpio, GPIO_FUNC_UART);
     gpio_pull_up(kUartRxGpio);  // idle-high if the Pi wire is unplugged (no break storm)
+    tx_tail = tx_head;
     g_rx_tail = g_rx_head;
     g_rx_error = 0;
     irq_set_exclusive_handler(UART0_IRQ, uart_rx_irq);
@@ -197,9 +208,20 @@ public:
         return static_cast<int>(n);
     }
     void uart_write(const char* data, size_t len) override {
-        uart_write_blocking(uart0, reinterpret_cast<const uint8_t*>(data), len);
+        uint32_t head = tx_head;
+        if (len > kTxSize - (head - tx_tail)) {
+            tx_drops = tx_drops + 1;
+            return;
+        }
+        for (size_t i = 0; i < len; ++i) tx_bytes[(head + i) % kTxSize] = data[i];
+        __dmb();
+        tx_head = head + len;
+        uart_set_irqs_enabled(uart0, true, true);
+        irq_set_pending(UART0_IRQ);
     }
     void uart_reinit() override {
+        irq_set_enabled(UART0_IRQ, false);
+        uart_set_irqs_enabled(uart0, false, false);
         uart_deinit(uart0);
         uart_setup();
     }
@@ -289,6 +311,7 @@ public:
 
 private:
     static void flush() {
+        for (int i = 0; tx_head != tx_tail && i < 200; ++i) ::sleep_ms(1);
         uart_tx_wait_blocking(uart0);
         stdio_flush();
         ::sleep_ms(50);  // let USB CDC drain

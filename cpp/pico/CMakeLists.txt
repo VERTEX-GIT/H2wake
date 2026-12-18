@@ -1,15 +1,15 @@
-# H2WAKE Pico H firmware (C++, RP2040) -> h2wake_pico.uf2
+# H2WAKE Pico 2 firmware (C++, RP2350) -> h2wake_pico.uf2
 #
 #   export PICO_SDK_PATH=/path/to/pico-sdk        # SDK 2.3.1
-#   cmake -S cpp/pico -B build-pico -G Ninja -DPICO_BOARD=pico
+#   cmake -S cpp/pico -B build-pico -G Ninja -DPICO_BOARD=pico2
 #   cmake --build build-pico                      # -> build-pico/h2wake_pico.uf2
 #
 # Hold BOOTSEL while plugging in the Pico (or send "bootsel"), then copy the
-# .uf2 to the RPI-RP2 drive.  See docs/DEPLOYMENT_GUIDE.md.
+# .uf2 to the BOOTSEL drive.  See docs/DEPLOYMENT_GUIDE.md.
 cmake_minimum_required(VERSION 3.13)
 
 if(NOT DEFINED PICO_BOARD)
-  set(PICO_BOARD pico CACHE STRING "Board type")
+  set(PICO_BOARD pico2 CACHE STRING "Board type")
 endif()
 
 include(pico_sdk_import.cmake)
@@ -61,6 +61,6 @@ pico_enable_stdio_usb(h2wake_pico 1)
 pico_enable_stdio_uart(h2wake_pico 0)
 
 pico_set_program_name(h2wake_pico "H2WAKE Pico firmware")
-pico_set_program_version(h2wake_pico "3.1.0")
+pico_set_program_version(h2wake_pico "4.0.0")
 
 pico_add_extra_outputs(h2wake_pico)

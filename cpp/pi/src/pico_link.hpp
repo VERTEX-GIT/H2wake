@@ -1,5 +1,5 @@
-// Pi side of the Pico UART link (protocol 3, see protocol.hpp).
-//   * one state packet "H <code> <x> <y> <count>": servos, fan (code D) and OLED
+// Pi side of the Pico UART link (protocol 4, see protocol.hpp).
+//   * one state packet "H <code> <x> <y> <count> <seq>*CCCC": servos, fan (code D) and OLED
 //   * sent at once when the state code changes, otherwise every 70 ms
 //     (the Pico turns the fan off after 1.2 s without packets)
 //   * never blocks: non-blocking writes and reads
@@ -58,6 +58,7 @@ private:
     double next_send_ = 0, next_reconnect_ = 0, next_ping_ = 0, last_reply_ = -1;
     std::string firmware_, pico_state_, last_error_;
     bool ever_connected_ = false;
+    uint16_t seq_ = 0;
     char last_code_ = 0;
     Stats stats_;
 };

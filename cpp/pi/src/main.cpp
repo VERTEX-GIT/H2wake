@@ -15,6 +15,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
+#include <cstdio>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -113,6 +114,11 @@ int main(int argc, char** argv) {
         return kExitConfig;
     }
 
+    EarCalibration calibration;
+    if (s.calibrate_ear) {
+        s.pico_port.clear();
+        std::puts("Keep both eyes open for 40 valid samples. UART disabled.");
+    }
     log::Level level;
     log::parse_level(s.log_level, &level);
     if (!log::init(level, s.log_dir)) std::fprintf(stderr, "[H2WAKE] file logging disabled (%s)\n", s.log_dir.c_str());
@@ -170,12 +176,18 @@ int main(int argc, char** argv) {
         const double fatal_stall = std::max(10.0, 4 * s.inference_timeout);
 
         while (!g_stop) {
-            double now = monotonic();
             View view;
             bool have_frame = worker.wait_output(seq, 0.25, &out);
+            double now = monotonic();
             if (have_frame) {
                 seq = out.seq;
                 view = monitor.on_output(out, now);
+                if (s.calibrate_ear && view.face) {
+                    if (auto value = calibration.add(view.left_ear, view.right_ear)) {
+                        std::printf("Suggested ear_threshold = %.3f (verify before use)\n", *value);
+                        break;
+                    }
+                }
             } else {
                 view = monitor.on_idle(now, camera.age(), camera.error(), worker.busy_for(), worker.ready(),
                                        worker.error());
@@ -192,8 +204,9 @@ int main(int argc, char** argv) {
             if (!s.headless) {
                 std::string footer = std::string("AI ") + (worker.ready() ? "OK" : "RESTARTING");
                 if (link) footer += " | PICO " + link->describe();
-                footer += monitor.warning_active() ? " | FAN ON" : " | FAN off";
-                if (have_frame && out.ok) {
+                if (s.calibrate_ear) footer += " | CAL: keep eyes open";
+                else if (link) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
+                if (have_frame && out.ok && view.status != Status::AiError) {
                     draw(out.frame, view, monitor.fps(), footer, s.ear_threshold);
                     cv::imshow(kWindow, out.frame);
                 } else if (view.status == Status::NoCamera || view.status == Status::AiError) {

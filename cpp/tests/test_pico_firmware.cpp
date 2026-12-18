@@ -97,7 +97,7 @@ TEST(pico_fw_fan_off_before_anything_else) {
     CHECK_EQ(hal.fan_history.front(), kOff);
     auto lines = hal.uart_lines();
     CHECK(!lines.empty());
-    CHECK(lines[0].rfind("LOG H2WAKE Pico firmware 3.1.0 (protocol 3", 0) == 0);
+    CHECK(lines[0].rfind("LOG H2WAKE Pico firmware 4.0.0 (protocol 4", 0) == 0);
 }
 
 TEST(pico_fw_boot_attaches_one_servo_at_a_time_at_center) {
@@ -139,7 +139,7 @@ TEST(pico_fw_defaults_match_main) {
     CHECK_EQ(kTiltDefaults.gpio, 15);
     CHECK_EQ(kDeadZone, 90);
     CHECK_EQ(kMaxSpeedDps, 28.0f);
-    CHECK_EQ(kMinUpdateMs, 30);
+    CHECK_EQ(kControlMs, 20);
     CHECK_EQ(kLinkTimeoutMs, 1200);
     CHECK_EQ(kFanGpio, 17);
     CHECK_EQ(kFanActiveLevel, 1);
@@ -176,31 +176,14 @@ TEST(pico_fw_tracking_over_uart_framed) {
     CHECK(fw.stats().packets >= 9u);
 }
 
-TEST(pico_fw_unframed_h_packets_from_python_pi) {
+TEST(pico_fw_legacy_packets_rejected) {
     FakeHal hal;
     Firmware fw(hal);
     fw.start();
-    for (int i = 0; i < 10; ++i) {
-        hal.send_raw("\nH C 800 -45 3\n");  // exactly what pico_tracking.py on main writes
-        run_loop(fw, hal, 70);
-    }
-    CHECK(fw.controller().pan.angle > 90);
-    CHECK_EQ(fw.host().code, 'C');
-    CHECK_EQ(fw.host().count, 3u);
-    CHECK_EQ(fw.stats().unframed, 10u);
-    CHECK(fw.controller().link_up);
-    CHECK_EQ(count_prefix(hal.uart_lines(), "LOG unframed H packets"), 1);  // once per boot
     hal.send_raw("\nH D 0 0 4\n");
-    run_loop(fw, hal, 10);
-    CHECK_EQ(hal.fan_pin, kOn);
-    // Unframed is only accepted for valid H packets, never for commands.
-    hal.uart_tx.clear();
-    uint32_t bad = fw.stats().rx_bad;
-    hal.send_raw("\nP\nS\nX fan 3\nH D 5000 0 1\nH N 0 0 1\nhello\n");
-    run_loop(fw, hal, 10);
-    CHECK_EQ(fw.stats().rx_bad, bad + 6);
-    CHECK_EQ(count_prefix(hal.uart_lines(), "PONG"), 0);
-    CHECK_EQ(count_prefix(hal.uart_lines(), "OK"), 0);
+    run_loop(fw, hal, 50);
+    CHECK(!fw.fan_on());
+    CHECK_EQ(fw.stats().rx_bad, 1u);
 }
 
 TEST(pico_fw_bad_packets_rejected) {
@@ -262,9 +245,9 @@ TEST(pico_fw_ping_and_status_replies) {
     hal.send("S");
     run_loop(fw, hal, 10);
     auto lines = hal.uart_lines();
-    CHECK(contains(lines, "PONG fw=3.1.0 proto=3 state=IDLE"));
+    CHECK(contains(lines, "PONG fw=4.0.0 proto=4 state=IDLE"));
     std::string stat = find_prefix(lines, "STAT ");
-    CHECK(stat.rfind("STAT fw=3.1.0 state=IDLE link=1 host=- count=0 pan=90.0 tilt=90.0 fan=0 ", 0) == 0);
+    CHECK(stat.rfind("STAT fw=4.0.0 state=IDLE link=1 host=- count=0 pan=90.0 tilt=90.0 fan=0 ", 0) == 0);
     char v[32];
     CHECK(proto::field(stat.c_str(), "oled", v, sizeof(v)) && std::string(v) == "SSD1309@3C");
     CHECK(proto::field(stat.c_str(), "core1", v, sizeof(v)) && std::string(v) == "1");
@@ -289,7 +272,7 @@ TEST(pico_fw_usb_console_same_commands) {
     hal.usb_type("show\n");
     run_loop(fw, hal, 10);
     auto lines = hal.usb_lines();
-    CHECK_EQ(count_prefix(lines, "PONG fw=3.1.0 proto=3"), 2);
+    CHECK_EQ(count_prefix(lines, "PONG fw=4.0.0 proto=4"), 2);
     CHECK_EQ(count_prefix(lines, "STAT "), 1);
     std::string show = find_prefix(lines, "OK pan=");
     CHECK(show.rfind("OK pan={'gpio': 14, 'direction': 1, 'min': 60.0, 'center': 90.0, 'max': 120.0, "
@@ -434,7 +417,8 @@ TEST(pico_fw_link_lost_hold_return_and_resume) {
     run_loop(fw, hal, 2000);  // Pi silent
     CHECK(!fw.controller().link_up);
     CHECK(fw.controller().state == State::Hold);
-    CHECK_EQ(fw.controller().pan.angle, moved);
+    CHECK(fw.controller().pan.angle >= moved);
+    CHECK(fw.controller().pan.angle - moved <= kMaxSpeedDps * kDriveFreshMs / 1000.f + .01f);
     run_loop(fw, hal, kReturnAfterMs + 3000);
     CHECK(fw.controller().state == State::Idle);
     CHECK_EQ(fw.controller().pan.angle, 90.0f);
@@ -783,4 +767,56 @@ TEST(pico_fw_runs_across_tick_wraparound) {
     CHECK(fw.controller().state == State::Idle);
     CHECK(std::atoi(stat_field(hal, fw, "up").c_str()) < 100);
     CHECK(hal.oled_task.ready());
+}
+
+TEST(fixed_rate_equivalence_with_jitter_and_expiry) {
+    float reference = 0;
+    for (int dt : {50, 100, 200}) {
+        FakeHal hal;
+        Firmware fw(hal);
+        fw.start();
+        for (int t = 0; t < 800; t += dt) {
+            hal.send("H A 1000 0 0");
+            run_loop(fw, hal, dt);
+        }
+        fw.loop_once();
+        auto& axis = fw.controller().pan;
+        std::printf("period=%d ms pan=%.3f\n", dt, axis.angle);
+        if (!reference) reference = axis.angle;
+        CHECK_NEAR(axis.angle, reference, .001);
+        CHECK(axis.angle > 105 && axis.angle < 112.4);
+        run_loop(fw, hal, 250);
+        float held = axis.angle;
+        run_loop(fw, hal, 600);
+        CHECK_EQ(axis.angle, held);
+    }
+}
+
+TEST(crc_sequence_duplicate_timeout_wrap_and_restart) {
+    CHECK_EQ(proto::crc16("123456789", 9), 0x29b1);
+    FakeHal hal;
+    Firmware fw(hal);
+    fw.start();
+    auto push = [&](const char* p, uint16_t seq, bool corrupt = false) {
+        char out[64];
+        size_t n = proto::state_frame(p, seq, out, sizeof(out));
+        if (corrupt) out[3] = 'A';
+        hal.send_raw(std::string(out, n));
+        run_loop(fw, hal, 10);
+    };
+    push("H D 0 0 1", 65535);
+    CHECK(fw.fan_on());
+    push("H D 0 0 1", 0);
+    push("H A 0 0 1", 65535);
+    push("H D 0 0 1", 1, true);
+    CHECK(fw.fan_on());
+    CHECK_EQ(fw.stats().packets, 2u);
+    run_loop(fw, hal, 900);
+    push("H D 0 0 1", 0);
+    run_loop(fw, hal, 300);
+    CHECK(!fw.fan_on());
+    CHECK_EQ(fw.stats().rx_bad, 3u);
+    CHECK_EQ(fw.snapshot(hal.now_).bad, 3u);
+    push("H A 0 0 0", 0);
+    CHECK_EQ(fw.stats().packets, 3u);
 }

@@ -14,14 +14,33 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 command -v picotool >/dev/null || { echo "picotool missing: sudo apt install picotool" >&2; exit 1; }
 
-UF2="cpp/pico/build/h2wake_pico.uf2"
-[[ -f "$UF2" ]] || UF2="cpp/pico/prebuilt/h2wake_pico.uf2"
+UF2="cpp/pico/build-pico2/h2wake_pico.uf2"
 MODE="flash"
 case "${1:-}" in
   --backup-only) MODE="backup" ;;
   "") ;;
   *) UF2="$1" ;;
 esac
+
+if [[ "$MODE" == flash ]]; then
+  # Reject stale RP2040 artifacts before touching a connected board.
+  python3 - "$UF2" <<'CHECK_UF2'
+import struct, sys
+from pathlib import Path
+data = Path(sys.argv[1]).read_bytes()
+if not data or len(data) % 512:
+    sys.exit("Invalid UF2 length")
+ids = set()
+for offset in range(0, len(data), 512):
+    a,b,flags,addr,size,index,count,family = struct.unpack_from("<8I", data, offset)
+    if (a,b) != (0x0A324655,0x9E5D5157) or struct.unpack_from("<I", data, offset+508)[0] != 0x0AB16F30:
+        sys.exit("Invalid UF2 block")
+    if flags & 0x2000:
+        ids.add(family)
+if 0xe48bff59 not in ids or 0xe48bff56 in ids:
+    sys.exit("Expected Pico 2 Arm Secure UF2. Rebuild with scripts/install_cpp.sh --with-pico")
+CHECK_UF2
+fi
 
 echo "==> Looking for the Pico (rebooting it into BOOTSEL if needed)"
 if ! picotool info -f >/dev/null 2>&1 && ! picotool info >/dev/null 2>&1; then

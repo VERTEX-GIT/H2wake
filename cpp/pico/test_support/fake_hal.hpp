@@ -155,9 +155,10 @@ public:
         if (fan_history.empty() || fan_history.back() != level) fan_history.push_back(level);
         fan_pin = level;
     }
+    uint16_t seq_ = 0;
     void send(const char* payload) {
         char out[128];
-        size_t n = proto::frame(payload, out, sizeof(out), true);
+        size_t n = payload[0] == 'H' ? proto::state_frame(payload, seq_++, out, sizeof out) : proto::frame(payload, out, sizeof(out), true);
         uart_rx.insert(uart_rx.end(), out, out + n);
     }
     void send_raw(const std::string& bytes) { uart_rx.insert(uart_rx.end(), bytes.begin(), bytes.end()); }

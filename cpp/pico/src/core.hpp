@@ -1,19 +1,19 @@
-// H2WAKE Pico H firmware -- portable core (no hardware access).
+// H2WAKE Pico 2 firmware -- portable core (no hardware access).
 //
 //     +------------------------------------------------------------------+
-//     |  THIS CODE RUNS ON THE PICO H, NOT ON THE RASPBERRY PI 4B.       |
+//     |  THIS CODE RUNS ON THE PICO 2, NOT ON THE RASPBERRY PI 4B.       |
 //     |  Build: cpp/pico (CMake + Pico SDK) -> h2wake_pico.uf2, copy it  |
-//     |  to the RPI-RP2 drive.  See docs/DEPLOYMENT_GUIDE.md.            |
+//     |  to the BOOTSEL drive.  See docs/DEPLOYMENT_GUIDE.md.            |
 //     +------------------------------------------------------------------+
 //
-// C++ firmware for the H2WAKE Pico H (protocol 3, behaviour of pico/main.py +
+// C++ firmware for the H2WAKE Pico 2 (protocol 4, behaviour of pico/main.py +
 // pico/oled_status.py on main, plus the safety work of firmware 2.x: safe
 // staggered servo attach, HOLD/RETURN states, calibration, watchdog).
-// Everything in this file is compiled both for the RP2040 and on a PC for the
+// Everything in this file is compiled both for the RP2350 and on a PC for the
 // unit tests (cpp/tests/test_pico_*.cpp); hardware sits behind `Hal` (core0)
 // and `OledBus` (core1, oled.hpp).
 //
-// Dual-core split on the RP2040 (see main.cpp):
+// Dual-core split on the RP2350 (see main.cpp):
 //   core0  UART0 + USB console, H packets, fan GP17, servo controller + PWM,
 //          watchdog, flash calibration.  Everything safety-relevant.
 //   core1  OLED status panel only (I2C0).  Reads a seqlock snapshot written
@@ -43,8 +43,8 @@ namespace h2wake::pico {
 // ("cal" over USB or tools/pico_cli.py) and "save" -- stored in flash.
 // =====================================================================
 
-constexpr const char* kFirmwareVersion = "3.1.0";
-constexpr int kProtocolVersion = proto::kVersion;  // 3
+constexpr const char* kFirmwareVersion = "4.0.0";
+constexpr int kProtocolVersion = proto::kVersion;
 
 constexpr uint32_t kUartBaud = 115200;
 constexpr int kUartTxGpio = 0;  // Pico pin 1 -> Pi GPIO15 RXD (pin 10)
@@ -57,7 +57,9 @@ constexpr float kPulseAbsMaxUs = 2500;
 // Tracking behaviour.
 constexpr int kDeadZone = 90;          // |offset| <= 90/1000 does not move
 constexpr float kMaxSpeedDps = 28;     // tracking speed at full offset
-constexpr int32_t kMinUpdateMs = 30;   // ignore targets faster than this
+constexpr int32_t kControlMs = 20;
+constexpr int32_t kDriveFreshMs = 220; // bridge 5 Hz updates, then stop integrating
+constexpr float kAcceleration = 112.0f; // deg/s^2
 constexpr int32_t kMaxStepMs = 100;    // cap on the time one target integrates
 
 // Startup.
@@ -207,9 +209,10 @@ struct DisplaySnapshot {
     bool fan = false;
     OledController controller = kOledDefaultController;
     uint32_t count = 0;
+    uint16_t bad = 0;
     bool operator==(const DisplaySnapshot& o) const {
         return link == o.link && code == o.code && tracking == o.tracking && fan == o.fan &&
-               controller == o.controller && count == o.count;
+               controller == o.controller && count == o.count && bad == o.bad;
     }
     bool operator!=(const DisplaySnapshot& o) const { return !(*this == o); }
 };
@@ -226,6 +229,7 @@ public:
 
 private:
     volatile uint32_t seq_ = 0;
+    volatile uint32_t bad_ = 0;
     volatile uint32_t w0_ = 0;  // link | code<<8 | tracking<<16 | controller<<17 | fan<<24
     volatile uint32_t w1_ = 0;  // count
 };
@@ -265,7 +269,7 @@ public:
 
     void attached(uint32_t now_ms) { enter(State::Idle, now_ms, "attached"); }
     void on_packet(uint32_t now_ms);
-    bool on_target(int x, int y, uint32_t now_ms);
+    void on_target(int x, int y, uint32_t now_ms);
     void start_test(uint32_t now_ms, int32_t timeout_ms = kTestTimeoutMs);
     void end_test(uint32_t now_ms);
     bool tick(uint32_t now_ms);
@@ -293,6 +297,14 @@ public:
     uint32_t test_until = 0;
 
 private:
+    struct Motion {
+        float filtered = 0, speed = 0;
+        bool active = false;
+        bool step(Axis& axis, int target);
+    };
+    Motion x_motion_, y_motion_;
+    int x_ = 0, y_ = 0;
+    uint32_t control_ms_ = 0;
     void push_event(const char* text);
 
     struct SweepStep {
@@ -311,7 +323,7 @@ private:
 };
 
 // =====================================================================
-// Calibration record (last flash sector on the RP2040)
+// Calibration record (last flash sector on the RP2350)
 // =====================================================================
 
 constexpr uint32_t kCalMagic = 0x4B573248;  // "H2WK" little-endian
@@ -370,7 +382,7 @@ public:
     virtual void sleep_ms(uint32_t ms) = 0;
 
     // Fan output GP17.  fan_init_off() must leave it driven at the OFF level;
-    // on the RP2040 main() already did this before anything else.
+    // on the RP2350 main() already did this before anything else.
     virtual void fan_init_off() = 0;
     virtual void fan_write(bool on) = 0;
 
@@ -480,6 +492,8 @@ private:
     bool has_published_ = false;
     DisplaySnapshot published_;
     int uart_errors_ = 0;
+    uint16_t last_seq_ = 0;
+    bool have_seq_ = false;
     proto::LineReader<kMaxLineLength> reader_{kPartialLineTimeoutMs};
     proto::LineReader<kUsbMaxLineLength> usb_reader_{kUsbPartialLineTimeoutMs};
     Stats stats_;

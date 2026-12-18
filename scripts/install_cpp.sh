@@ -93,9 +93,9 @@ if [[ $WITH_PICO -eq 1 ]]; then
     git clone --depth 1 -b "$PICO_SDK_TAG" https://github.com/raspberrypi/pico-sdk.git "$SDK"
     git -C "$SDK" submodule update --init --depth 1 lib/tinyusb
   fi
-  PICO_SDK_PATH="$ROOT/$SDK" cmake -S cpp/pico -B cpp/pico/build -G Ninja -DPICO_BOARD=pico
-  cmake --build cpp/pico/build
-  ok "cpp/pico/build/h2wake_pico.uf2 (flash: scripts/pico_flash_cpp.sh)"
+  PICO_SDK_PATH="$ROOT/$SDK" cmake -S cpp/pico -B cpp/pico/build-pico2 -G Ninja -DPICO_BOARD=pico2
+  cmake --build cpp/pico/build-pico2
+  ok "cpp/pico/build-pico2/h2wake_pico.uf2 (flash: scripts/pico_flash_cpp.sh)"
 fi
 
 if [[ ! -f h2wake.conf ]]; then

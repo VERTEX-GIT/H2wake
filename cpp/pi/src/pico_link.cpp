@@ -52,7 +52,7 @@ void PicoLink::close() { port_.reset(); }
 bool PicoLink::write_payload(const char* payload) {
     if (!port_) return false;
     char buf[128];
-    size_t len = proto::frame(payload, buf, sizeof buf);
+    size_t len = payload[0] == 'H' ? proto::state_frame(payload, seq_++, buf, sizeof buf) : proto::frame(payload, buf, sizeof buf);
     if (!len) return false;
     long n = port_->write(buf, len);
     if (n == SerialPort::kWouldBlock || (n >= 0 && static_cast<size_t>(n) < len)) {

@@ -314,3 +314,29 @@ TEST(monitor_state_codes) {
     CHECK_EQ(state_code(Status::NoCamera), 'N');
     CHECK_EQ(state_code(Status::AiError), 'N');
 }
+
+TEST(monitor_rejects_stale_and_repeated_frames) {
+    FakePico pico;
+    Monitor monitor(test_settings(), &pico);
+    auto out = face_output(.002f);
+    out.received = 1;
+    CHECK(monitor.on_output(out, 1.4).status == Status::AiError);
+    CHECK_EQ(pico.last(), 'N');
+    out.received = 2;
+    CHECK(monitor.on_output(out, 2.1).status == Status::EyesClosed);
+    CHECK(monitor.on_output(out, 2.2).status == Status::AiError);
+    CHECK_EQ(pico.last(), 'N');
+}
+
+TEST(monitor_does_not_recount_after_one_missing_frame) {
+    FakePico pico;
+    Monitor monitor(test_settings(), &pico);
+    auto out = face_output(.002f);
+    for (int i = 0; i < 36; ++i) {
+        out.result.face = i != 16;
+        monitor.on_output(out, i / 10.);
+        if (i == 16) CHECK_EQ(pico.last(), 'N');
+    }
+    CHECK_EQ(pico.last(), 'D');
+    CHECK_EQ(monitor.drowsy_events(), 1);
+}

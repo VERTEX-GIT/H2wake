@@ -37,7 +37,7 @@ void Monitor::stop() {
 void Monitor::set_drowsy(bool drowsy) {
     if (drowsy != warning_active_) {
         warning_active_ = drowsy;
-        if (drowsy) ++drowsy_events_;
+        if (drowsy && detector_.new_episode()) ++drowsy_events_;
         LOG_I("h2wake", "DROWSY %s", drowsy ? "ON" : "OFF");
     }
 }
@@ -71,6 +71,15 @@ View Monitor::on_output(const InferenceOutput& out, double now) {
         view.message = out.error;
         return view;
     }
+    const double sample = out.received < 0 ? now : out.received;
+    if (!std::isfinite(sample) || sample > now || now - sample > settings_.max_frame_age ||
+        sample <= last_sample_) {
+        set_safe("stale camera frame");
+        view.status = Status::AiError;
+        view.message = safe_reason_;
+        return view;
+    }
+    last_sample_ = sample;
     set_safe("");
     const int w = out.frame.cols, h = out.frame.rows;
     Assessment a;
@@ -80,7 +89,7 @@ View Monitor::on_output(const InferenceOutput& out, double now) {
         view.landmarks = out.result.landmarks;
         view.left_ear = ear_of(view.landmarks, kLeftEye, w, h);
         view.right_ear = ear_of(view.landmarks, kRightEye, w, h);
-        a = detector_.update(view.left_ear, view.right_ear, now);
+        a = detector_.update(view.left_ear, view.right_ear, sample);
 
         float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
         for (const auto& p : view.landmarks) {
@@ -101,7 +110,7 @@ View Monitor::on_output(const InferenceOutput& out, double now) {
         if (settings_.fan_aim_offset > 0 && x2 > x1)
             y_error -= (settings_.fan_aim_offset * (x2 - x1) / kFaceWidthMm) / (h / 2.0);
     } else {
-        a = detector_.no_face(now);
+        a = detector_.no_face(sample);
     }
     view.status = a.status;
     view.closed = a.closed_duration;

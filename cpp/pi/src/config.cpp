@@ -54,7 +54,9 @@ std::string apply(Settings* s, const std::string& key, const std::string& value)
     auto bad = [&](const char* what) { return key + ": " + what + " ('" + value + "')"; };
     if (key == "camera") s->camera = value;
     else if (key == "pico_port") s->pico_port = value;
-    else if (key == "ear_threshold") {
+    else if (key == "max_frame_age") {
+        if (!to_double(value, &s->max_frame_age)) return bad("not a number");
+    } else if (key == "ear_threshold") {
         if (!to_double(value, &s->ear_threshold)) return bad("not a number");
     } else if (key == "drowsy_time") {
         if (!to_double(value, &s->drowsy_time)) return bad("not a number");
@@ -126,6 +128,7 @@ std::vector<std::string> validate(const Settings& s) {
     std::vector<std::string> p;
     if (s.camera != "auto" && s.camera != "csi" && !is_index(s.camera))
         p.push_back("camera must be auto, csi or a USB camera index (0, 1, ...)");
+    if (!(s.max_frame_age >= .05 && s.max_frame_age <= 1.0)) p.push_back("max_frame_age must be 0.05..1 s");
     if (!(s.ear_threshold >= 0.05 && s.ear_threshold <= 0.5)) p.push_back("ear_threshold must be between 0.05 and 0.5");
     if (!(s.drowsy_time >= 0.2 && s.drowsy_time <= 10)) p.push_back("drowsy_time must be between 0.2 and 10 seconds");
     if (!(s.fan_aim_offset >= 0 && s.fan_aim_offset <= 300)) p.push_back("fan_aim_offset must be between 0 and 300 mm");
@@ -144,10 +147,12 @@ const char* usage() {
            "  --config PATH          settings file (default: h2wake.conf in the repo root)\n"
            "  --camera auto|csi|N    camera selection\n"
            "  --pico-port DEV        Pico UART (Pi 4B: /dev/serial0)\n"
+           "  --max-frame-age X      reject older frames (seconds, default 0.30)\n"
            "  --ear-threshold X      EAR below this = eye closed (0.05..0.5)\n"
            "  --drowsy-time S        seconds with both eyes closed before DROWSY\n"
            "  --fan-aim-offset MM    camera height above the fan axis (0 = centre the face)\n"
            "  --inference-timeout S  max seconds for one inference\n"
+           "  --calibrate-ear        look at camera with eyes open, print threshold and exit (no UART)\n"
            "  --headless             no preview window\n"
            "  --model-dir DIR        directory with the .onnx models\n"
            "  --threads N            inference threads (1..4, default 2)\n"
@@ -167,7 +172,7 @@ ParseResult parse_args(int argc, const char* const* argv, const std::string& def
     }
     r.settings.config_path = config;
     r.problems = load_ini(config, &r.settings);
-    static const std::set<std::string> flags = {"--headless", "--no-pin", "--spin", "--help", "-h"};
+    static const std::set<std::string> flags = {"--calibrate-ear", "--headless", "--no-pin", "--spin", "--help", "-h"};
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--config") {
@@ -175,6 +180,7 @@ ParseResult parse_args(int argc, const char* const* argv, const std::string& def
             continue;
         }
         if (flags.count(a)) {
+            if (a == "--calibrate-ear") r.settings.calibrate_ear = true;
             if (a == "--headless") r.settings.headless = true;
             if (a == "--no-pin") r.settings.pin_cores = false;
             if (a == "--spin") r.settings.spin = true;
