@@ -31,8 +31,10 @@ target_include_directories(h2wake_pico PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../common
 )
 
+option(H2WAKE_OLED_FACE "OLED shows the face image (src/OLED_128x64.h) instead of the status" OFF)
 target_compile_definitions(h2wake_pico PRIVATE
   H2WAKE_PICO_DEVICE=1
+  $<$<BOOL:${H2WAKE_OLED_FACE}>:H2WAKE_OLED_FACE_ON=1>
   # Never block core0 long on a USB host that does not read.
   PICO_STDIO_USB_STDOUT_TIMEOUT_US=20000
   # Flash writes park core1 via multicore lockout (core1 calls

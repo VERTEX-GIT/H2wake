@@ -7,8 +7,8 @@
 #include "font8x8.hpp"
 
 // Optional always-on face image (Arduino/Adafruit header, 128x64, 1 bpp).
-// Device build only: the host tests check the status screen.
-#if defined(H2WAKE_PICO_DEVICE) && defined(__has_include)
+// Off by default (status screen); cmake -DH2WAKE_OLED_FACE=ON shows the face.
+#if defined(H2WAKE_PICO_DEVICE) && defined(H2WAKE_OLED_FACE_ON) && defined(__has_include)
 #if __has_include("OLED_128x64.h")
 #ifndef PROGMEM
 #define PROGMEM
