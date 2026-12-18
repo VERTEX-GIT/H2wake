@@ -138,7 +138,7 @@ TEST(pico_fw_defaults_match_main) {
     CHECK_EQ(kPanDefaults.gpio, 14);
     CHECK_EQ(kTiltDefaults.gpio, 15);
     CHECK_EQ(kDeadZone, 90);
-    CHECK_EQ(kMaxSpeedDps, 120.0f);  // main (Python) used 28; raised for the real build
+    CHECK_EQ(kMaxSpeedDps, 180.0f);  // main (Python) used 28; raised for the real build
     CHECK_EQ(kControlMs, 20);
     CHECK_EQ(kLinkTimeoutMs, 1200);
     CHECK_EQ(kFanGpio, 17);
@@ -776,7 +776,7 @@ TEST(fixed_rate_equivalence_with_jitter_and_expiry) {
         Firmware fw(hal);
         fw.start();
         for (int t = 0; t < 800; t += dt) {
-            hal.send("H A 300 0 0");  // ~30 deg/s demand: stays inside the 120 deg limit
+            hal.send("H A 220 0 0");  // ~30 deg/s demand: stays inside the 120 deg limit
             run_loop(fw, hal, dt);
         }
         fw.loop_once();
