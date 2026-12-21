@@ -1,6 +1,6 @@
-# H2WAKE Pi 4B 단독 모드
+# H2WAKE Pi 4B 8GB 배선과 실행
 
-Pi 4B에서 USB 카메라 영상으로 눈과 얼굴을 인식하고, 팬 스위치와 2축 서보, SSD1309 I²C OLED를 제어합니다. OLED에 졸음 감지 횟수와 상태를 표시합니다. 이전처럼 Pico를 사용할 경우 기존 실행 방식을 사용합니다.
+Pi 4B에서 USB 카메라 영상으로 눈과 얼굴을 인식하고, 팬 스위치와 2축 서보, SSD1309 I²C OLED를 제어합니다. OLED에 졸음 감지 횟수와 상태를 표시합니다. 앱은 Raspberry Pi 4 Model B 8GB의 보드 리비전을 확인합니다. 대상 모델을 확인하기 전에는 카메라와 GPIO를 열지 않습니다.
 
 ## 배선
 
@@ -33,9 +33,9 @@ dtoverlay=pwm-2chan,pin=18,func=2,pin2=19,func2=2
 ```bash
 cmake --build cpp/build -j2
 sudo bash scripts/prepare_pi_direct.sh
-scripts/run.sh --pi-direct
+scripts/run.sh
 ```
 
-화면 없이 실행하려면 `--headless`를 추가합니다. 설정을 저장하려면 `h2wake.conf`의 H2WAKE 구간에 `pi_direct = true`를 넣습니다. 부팅 후 PWM 준비 명령을 한 번 실행해야 합니다. 앱 실행 계정에 `/dev/gpiochip0` 및 `/dev/i2c-1` 접근 권한이 필요합니다. OLED가 연결돼 있지 않아도 팬·서보 제어는 계속합니다.
+화면 없이 실행하려면 `--headless`를 추가합니다. 부팅 후 PWM 준비 명령을 한 번 실행해야 합니다. 앱 실행 계정에 `/dev/gpiochip0` 및 `/dev/i2c-1` 접근 권한이 필요합니다. OLED가 연결돼 있지 않아도 팬·서보 제어는 계속합니다.
 
 팬 신호는 눈 감김이 설정 시간을 넘겨 졸음 상태일 때 HIGH가 됩니다. 카메라 상태 갱신이 1.2초 이상 끊기면 제어 스레드가 팬을 끕니다. 별도 MCU 하드웨어 워치독은 없으므로, 시스템 자체가 멈추거나 전원이 내려갈 때의 팬 기본 상태는 MOSFET 모듈의 입력 풀다운으로 확보하세요.

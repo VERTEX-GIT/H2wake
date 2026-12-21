@@ -1,30 +1,20 @@
-# H2WAKE · Pi 4B + Pico 2 (C++)
+# H2WAKE · Raspberry Pi 4 Model B 8GB (C++)
 
-Pi 4B가 카메라로 눈을 보고 졸음을 판정합니다. 두 눈을 1.5초 넘게 감으면 Pico 2가 팬을 켜고, OLED의 졸음 횟수를 1 올립니다. 카메라는 2축 서보 거치대에 달려 있어 얼굴을 따라 움직입니다.
+Pi 4B가 카메라로 눈을 보고 졸음을 판정합니다. 두 눈을 설정 시간보다 오래 감으면 팬을 켜고 OLED의 졸음 횟수를 올립니다. 두 서보가 얼굴을 따라 움직입니다.
 
-**설치·배선·플래시·캘리브레이션·테스트·당일 체크리스트: [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)**
+앱은 Raspberry Pi 4 Model B 8GB에서 실행됩니다. 시작할 때 보드 리비전으로 모델과 메모리 용량을 확인한 뒤 카메라와 GPIO를 엽니다. Raspberry Pi OS 64비트가 필요합니다.
 
-Pico 없이 팬·서보·OLED를 사용하려면 [Pi 4B 단독 모드](docs/PI4_DIRECT.md)를 참고하세요.
+## 설치 및 실행
 
-## 빠른 시작 (Pi 4B, Raspberry Pi OS 64bit)
+[Pi 4B 8GB 배선과 PWM·I²C 설정](docs/PI4_DIRECT.md)을 먼저 적용하세요.
 
-~~~sh
-git clone https://github.com/VERTEX-GIT/H2wake.git ~/H2wake && cd ~/H2wake
-scripts/enable_uart.sh && sudo reboot      # 처음 한 번
-scripts/install_cpp.sh --with-pico         # 두 장치 빌드 및 자체 테스트
-scripts/pico_flash_cpp.sh                  # Pico 백업 → 확인 → UF2 플래시
+```sh
+scripts/install_cpp.sh
+sudo bash scripts/prepare_pi_direct.sh
 scripts/run.sh
-~~~
+```
 
-## 구성
-
-| 보드 | 코어 | 하는 일 |
-| --- | --- | --- |
-| Pi 4B | 0 / 1 / 2-3 | 카메라 캡처 / 졸음 판정·UART·화면 / ONNX Runtime 얼굴 랜드마크 추론 |
-| Pico 2 | core0 | UART 수신, 좌우·상하 서보, 팬(GP17), USB 콘솔, 워치독 |
-| Pico 2 | core1 | I2C OLED 상태 표시 (멈춰도 core0은 계속 동작) |
-
-OLED에는 `UART: WAIT / ONLINE / LOST`, 상태, `FAN`, `TRACK`, `DROWSY` 누적 횟수가 표시됩니다. 1.2초 동안 유효한 패킷이 없으면 팬은 꺼지고 서보는 좌표 수신 후 220ms까지만 추적하고 400ms에 HOLD로 전환합니다. HOLD 5초 후 중앙으로 복귀합니다.
+화면 없이 실행할 때는 `scripts/run.sh --headless`를 사용하세요. 눈 감김 임계값을 보정할 때는 `cpp/build/h2wake --calibrate-ear`를 실행하세요. 보정 중에는 팬과 서보를 작동시키지 않습니다.
 
 | 경로 | 내용 |
 | --- | --- |
@@ -35,23 +25,6 @@ OLED에는 `UART: WAIT / ONLINE / LOST`, 상태, `FAN`, `TRACK`, `DROWSY` 누적
 | `cpp/tests` | 하드웨어 없이 도는 테스트 (`cpp/build/h2wake_tests`) |
 | `main.py`, `pico/*.py` | 이전 Python 버전 (v4와 호환되지 않음) |
 
-## 배선 요약
-
-| Pi 4B | Pico 2 |
-| --- | --- |
-| 물리 8번 GPIO14 TX | 물리 2번 GP1 RX |
-| 물리 10번 GPIO15 RX (권장) | 물리 1번 GP0 TX |
-| 물리 6번 GND | 물리 3번 GND |
-| USB | micro-USB (전원·콘솔) |
-
-| Pico 2 | 주변 장치 |
-| --- | --- |
-| GP4 / GP5 (물리 6 / 7번) | OLED SDA / SCL (SSD1309 기본, `oled ssd1306` 명령으로 변경) |
-| GP14 / GP15 (물리 19 / 20번) | 좌우 / 상하 서보 신호 |
-| GP17 (물리 22번) | 팬 드라이버 입력 (HIGH = ON) |
-
-서보와 팬은 별도 전원을 쓰고 GND를 공통으로 묶습니다. 자세한 내용은 가이드 3~4장에 있습니다.
-
 ## 개발 PC에서 테스트
 
 ~~~sh
@@ -59,7 +32,4 @@ cmake -S cpp -B cpp/build -G Ninja -DONNXRUNTIME_ROOT=<ONNX Runtime 경로>
 cmake --build cpp/build && cpp/build/h2wake_tests
 ~~~
 
-## v4 전환 안내
-
-Pi 앱과 Pico 2 펌웨어를 함께 업데이트하세요. 이전 Python 송신기와 RP2040 사전 빌드 UF2는 사용할 수 없습니다.
-개인별 EAR 설정과 시운전 방법은 [배포 가이드](docs/DEPLOYMENT_GUIDE.md)를 참고하세요.
+기존 Pico 배선과 플래시 문서는 [이전 구성 가이드](docs/DEPLOYMENT_GUIDE.md)에서 볼 수 있습니다.

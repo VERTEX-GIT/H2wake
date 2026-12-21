@@ -1,13 +1,12 @@
 // H2WAKE drowsiness monitor -- C++ version.
 //
 //   +------------------------------------------------------------------+
-//   |  RUNS ON THE RASPBERRY PI 4B.  Not the Pico firmware              |
-//   |  (that is cpp/pico -> h2wake_pico.uf2).  Start: scripts/run_cpp.sh |
+//   |  RUNS ON THE RASPBERRY PI 4B 8GB.  Start: scripts/run.sh           |
 //   +------------------------------------------------------------------+
 //
 // Threads / cores (Pi 4B, 4 cores):
 //   core 0  capture      camera -> newest-frame slot (no queue)
-//   core 1  control      results -> drowsiness -> Pico state packet, UI
+//   core 1  control      results -> drowsiness -> Pi GPIO, UI
 //   core 2-3 inference   mirror + Face Landmarker (ONNX Runtime, 2 threads)
 #include <atomic>
 #include <chrono>
@@ -32,7 +31,7 @@
 #include "inference.hpp"
 #include "log.hpp"
 #include "monitor.hpp"
-#include "pico_link.hpp"
+#include "pi_board.hpp"
 #include "pi_direct.hpp"
 
 using namespace h2wake;
@@ -83,18 +82,6 @@ std::string resolve(const std::string& root, const std::string& path) {
     return path.empty() || path[0] == '/' ? path : root + "/" + path;
 }
 
-class PicoAdapter : public PicoOut {
-public:
-    explicit PicoAdapter(PicoLink& l) : l_(l) {}
-    void send_state(char code, bool face, double x, double y, uint32_t count, bool force) override {
-        l_.send_state(code, face, x, y, count, force);
-    }
-    void poll() override { l_.poll(); }
-
-private:
-    PicoLink& l_;
-};
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -103,6 +90,13 @@ int main(int argc, char** argv) {
     if (parsed.help) {
         std::fputs(usage(), stdout);
         return kExitOk;
+    }
+    const auto revision = installed_pi_revision();
+    if (!revision || !is_pi4_8gb_revision(*revision)) {
+        std::fputs("[H2WAKE] This app requires a Raspberry Pi 4 Model B with 8 GB of RAM.\n", stderr);
+        if (revision) std::fprintf(stderr, "[H2WAKE] Detected board revision: %08x\n",
+                                   static_cast<unsigned>(*revision));
+        return kExitConfig;
     }
     Settings s = parsed.settings;
     if (s.model_dir == "models") s.model_dir = "cpp/models";
@@ -117,16 +111,14 @@ int main(int argc, char** argv) {
 
     EarCalibration calibration;
     if (s.calibrate_ear) {
-        s.pico_port.clear();
-        s.pi_direct = false;
         std::puts("Keep both eyes open for 40 valid samples. Hardware outputs disabled.");
     }
     log::Level level;
     log::parse_level(s.log_level, &level);
     if (!log::init(level, s.log_dir)) std::fprintf(stderr, "[H2WAKE] file logging disabled (%s)\n", s.log_dir.c_str());
-    LOG_I("h2wake", "H2WAKE (C++) start: camera=%s pico_port=%s ear_threshold=%.2f drowsy_time=%.1fs "
+    LOG_I("h2wake", "H2WAKE (C++) start: camera=%s board_revision=%08x ear_threshold=%.2f drowsy_time=%.1fs "
           "headless=%d threads=%d pin_cores=%d",
-          s.camera.c_str(), s.pico_port.empty() ? "-" : s.pico_port.c_str(),
+          s.camera.c_str(), static_cast<unsigned>(*revision),
           s.ear_threshold, s.drowsy_time, s.headless,
           s.threads, s.pin_cores);
 
@@ -150,16 +142,10 @@ int main(int argc, char** argv) {
 
     int exit_code = kExitOk;
     try {
-        std::unique_ptr<PicoLink> link;
-        std::unique_ptr<PicoOut> pico_out;
-        if (s.pi_direct) {
-            pico_out = make_pi_direct();
+        std::unique_ptr<PicoOut> outputs;
+        if (!s.calibrate_ear) {
+            outputs = make_pi_direct();
             LOG_I("h2wake", "Pi 4B direct mode: BCM17 fan, BCM18/19 servos, I2C-1 OLED");
-        } else if (!s.pico_port.empty()) {
-            link = std::make_unique<PicoLink>(s.pico_port);
-            pico_out = std::make_unique<PicoAdapter>(*link);
-        } else {
-            LOG_I("h2wake", "Preview mode: no Pico configured (set pico_port); no fan, servos or OLED");
         }
 
         CameraStream camera(s.camera, kWidth, kHeight, open_source, plan.capture);
@@ -172,7 +158,7 @@ int main(int argc, char** argv) {
         camera.start();
         worker.start();
 
-        Monitor monitor(s, pico_out.get());
+        Monitor monitor(s, outputs.get());
         if (!s.headless) cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
         cv::Mat canvas(kHeight, kWidth, CV_8UC3);
         InferenceOutput out;
@@ -201,7 +187,7 @@ int main(int argc, char** argv) {
                           worker.busy_for());
                     monitor.set_safe("inference stuck");
                     monitor.stop();
-                    if (s.pi_direct) pico_out.reset();
+                    outputs.reset();
                     log::shutdown();
                     std::_Exit(kExitError);  // the stuck thread cannot be joined
                 }
@@ -209,10 +195,9 @@ int main(int argc, char** argv) {
 
             if (!s.headless) {
                 std::string footer = std::string("AI ") + (worker.ready() ? "OK" : "RESTARTING");
-                if (link) footer += " | PICO " + link->describe();
-                if (s.pi_direct) footer += " | PI GPIO";
+                if (outputs) footer += " | PI GPIO";
                 if (s.calibrate_ear) footer += " | CAL: keep eyes open";
-                else if (pico_out) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
+                else if (outputs) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
                 if (have_frame && out.ok && view.status != Status::AiError) {
                     draw(out.frame, view, monitor.fps(), footer, s.ear_threshold);
                     cv::imshow(kWindow, out.frame);
@@ -237,22 +222,16 @@ int main(int argc, char** argv) {
 
             if (now >= next_stats) {
                 next_stats = now + kStatsInterval;
-                std::string pico;
-                if (link) {
-                    const auto& st = link->stats();
-                    pico = " pico=" + link->describe() + " sent=" + std::to_string(st.sent) +
-                           " uart_errors=" + std::to_string(st.errors) + " reconnects=" + std::to_string(st.reconnects);
-                }
                 LOG_I("h2wake", "STATS fps=%.1f infer_avg=%.0fms ai=%s ai_restarts=%d camera_reopens=%d "
-                      "drowsy_events=%d%s", monitor.fps(), worker.take_average_ms(),
+                      "drowsy_events=%d", monitor.fps(), worker.take_average_ms(),
                       worker.ready() ? "OK" : "RESTARTING", worker.restarts(), camera.reopens(),
-                      monitor.drowsy_events(), pico.c_str());
+                      monitor.drowsy_events());
             }
         }
         if (g_stop) LOG_I("h2wake", "Signal received, stopping");
         monitor.set_safe("shutdown");
         monitor.stop();
-        if (s.pi_direct) pico_out.reset();
+        outputs.reset();
         worker.stop();
         camera.stop();
         if (!s.headless) cv::destroyAllWindows();

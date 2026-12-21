@@ -19,6 +19,7 @@ find_package(Threads REQUIRED)
 # ---- hardware-free core (always) ------------------------------------------
 add_library(h2wake_core STATIC
   pi/src/config.cpp
+  pi/src/pi_board.cpp
   pi/src/log.cpp
   pi/src/pico_link.cpp
   pi/src/serial_port.cpp
