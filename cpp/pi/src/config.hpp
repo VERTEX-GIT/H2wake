@@ -10,7 +10,7 @@ namespace h2wake {
 
 struct Settings {
     std::string camera = "auto";  // auto | csi | USB index
-    std::string pico_port;        // legacy setting retained for config compatibility
+    std::string pico_port;        // e.g. /dev/serial0; empty = no tracking
     double ear_threshold = 0.20;
     double drowsy_time = 1.5;
     // Height of the camera above the fan axis (mm; the build: ~115).  The head

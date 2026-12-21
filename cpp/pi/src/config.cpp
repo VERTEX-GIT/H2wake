@@ -54,7 +54,6 @@ std::string apply(Settings* s, const std::string& key, const std::string& value)
     auto bad = [&](const char* what) { return key + ": " + what + " ('" + value + "')"; };
     if (key == "camera") s->camera = value;
     else if (key == "pico_port") s->pico_port = value;
-    else if (key == "pi_direct") return "";  // accepted from older config files
     else if (key == "max_frame_age") {
         if (!to_double(value, &s->max_frame_age)) return bad("not a number");
     } else if (key == "ear_threshold") {
@@ -147,12 +146,13 @@ const char* usage() {
     return "usage: h2wake [options]   (Raspberry Pi 4B app, C++ version)\n"
            "  --config PATH          settings file (default: h2wake.conf in the repo root)\n"
            "  --camera auto|csi|N    camera selection\n"
+           "  --pico-port DEV        Pico UART (Pi 4B: /dev/serial0)\n"
            "  --max-frame-age X      reject older frames (seconds, default 0.30)\n"
            "  --ear-threshold X      EAR below this = eye closed (0.05..0.5)\n"
            "  --drowsy-time S        seconds with both eyes closed before DROWSY\n"
            "  --fan-aim-offset MM    camera height above the fan axis (0 = centre the face)\n"
            "  --inference-timeout S  max seconds for one inference\n"
-           "  --calibrate-ear        look at camera with eyes open, print threshold and exit (hardware outputs off)\n"
+           "  --calibrate-ear        look at camera with eyes open, print threshold and exit (no UART)\n"
            "  --headless             no preview window\n"
            "  --model-dir DIR        directory with the .onnx models\n"
            "  --threads N            inference threads (1..4, default 2)\n"
@@ -172,7 +172,7 @@ ParseResult parse_args(int argc, const char* const* argv, const std::string& def
     }
     r.settings.config_path = config;
     r.problems = load_ini(config, &r.settings);
-    static const std::set<std::string> flags = {"--calibrate-ear", "--pi-direct", "--headless", "--no-pin", "--spin", "--help", "-h"};
+    static const std::set<std::string> flags = {"--calibrate-ear", "--headless", "--no-pin", "--spin", "--help", "-h"};
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--config") {

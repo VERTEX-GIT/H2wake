@@ -12,9 +12,15 @@
 #include "config.hpp"
 #include "drowsiness.hpp"
 #include "inference.hpp"
-#include "pico_out.hpp"
 
 namespace h2wake {
+
+class PicoOut {
+public:
+    virtual ~PicoOut() = default;
+    virtual void send_state(char code, bool face, double x, double y, uint32_t count, bool force) = 0;
+    virtual void poll() = 0;
+};
 
 // Protocol 4 state code for a status (NO CAMERA / AI ERROR -> N: fan off).
 char state_code(Status s);

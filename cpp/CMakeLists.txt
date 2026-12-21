@@ -19,7 +19,6 @@ find_package(Threads REQUIRED)
 # ---- hardware-free core (always) ------------------------------------------
 add_library(h2wake_core STATIC
   pi/src/config.cpp
-  pi/src/pi_board.cpp
   pi/src/log.cpp
   pi/src/pico_link.cpp
   pi/src/serial_port.cpp
@@ -52,11 +51,7 @@ if(H2WAKE_BUILD_APP)
   target_compile_definitions(h2wake_bench PRIVATE H2WAKE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   set_target_properties(h2wake_bench PROPERTIES BUILD_RPATH "${ORT_LIBDIR}" INSTALL_RPATH "${ORT_LIBDIR}")
 
-  add_executable(h2wake pi/src/main.cpp pi/src/pi_direct.cpp)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(h2wake PRIVATE pico/src/core.cpp pico/src/oled.cpp)
-    target_include_directories(h2wake PRIVATE pico/src)
-  endif()
+  add_executable(h2wake pi/src/main.cpp)
   target_link_libraries(h2wake PRIVATE h2wake_vision)
   set_target_properties(h2wake PROPERTIES BUILD_RPATH "${ORT_LIBDIR}" INSTALL_RPATH "${ORT_LIBDIR}")
 endif()
