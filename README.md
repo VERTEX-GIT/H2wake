@@ -59,5 +59,5 @@ cmake --build cpp/build && cpp/build/h2wake_tests
 
 ## v4 전환 안내
 
-Pi 앱과 Pico 펌웨어를 함께 업데이트하세요. 이전 Python 송신기와 `cpp/pico/prebuilt/`의 옛 UF2(프로토콜 3)는 사용할 수 없습니다. Pico H(RP2040, 현재 실물)와 Pico 2(RP2350) 모두 `scripts/install_cpp.sh --with-pico [--board pico2]`로 빌드합니다.
+Pi 앱과 Pico 펌웨어를 함께 업데이트하세요. 이전 Python 송신기(프로토콜 3)는 사용할 수 없습니다. `cpp/pico/prebuilt/h2wake_pico.uf2`는 Pico H(RP2040)용 최신 빌드이며, BOOTSEL 모드의 `RPI-RP2` 드라이브에 복사하면 됩니다. 새 보드는 서보 방향·한계각과 `oled ssd1306`을 설정한 뒤 `save`해야 합니다. Pico H(RP2040, 현재 실물)와 Pico 2(RP2350) 모두 `scripts/install_cpp.sh --with-pico [--board pico2]`로 빌드합니다.
 개인별 EAR 설정과 시운전 방법은 [배포 가이드](docs/DEPLOYMENT_GUIDE.md)를 참고하세요.
