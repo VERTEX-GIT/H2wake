@@ -33,6 +33,7 @@
 #include "log.hpp"
 #include "monitor.hpp"
 #include "pico_link.hpp"
+#include "pi_direct.hpp"
 
 using namespace h2wake;
 
@@ -117,7 +118,8 @@ int main(int argc, char** argv) {
     EarCalibration calibration;
     if (s.calibrate_ear) {
         s.pico_port.clear();
-        std::puts("Keep both eyes open for 40 valid samples. UART disabled.");
+        s.pi_direct = false;
+        std::puts("Keep both eyes open for 40 valid samples. Hardware outputs disabled.");
     }
     log::Level level;
     log::parse_level(s.log_level, &level);
@@ -149,8 +151,11 @@ int main(int argc, char** argv) {
     int exit_code = kExitOk;
     try {
         std::unique_ptr<PicoLink> link;
-        std::unique_ptr<PicoAdapter> pico_out;
-        if (!s.pico_port.empty()) {
+        std::unique_ptr<PicoOut> pico_out;
+        if (s.pi_direct) {
+            pico_out = make_pi_direct();
+            LOG_I("h2wake", "Pi 4B direct mode: BCM17 fan, BCM18/19 servos, I2C-1 OLED");
+        } else if (!s.pico_port.empty()) {
             link = std::make_unique<PicoLink>(s.pico_port);
             pico_out = std::make_unique<PicoAdapter>(*link);
         } else {
@@ -196,6 +201,7 @@ int main(int argc, char** argv) {
                           worker.busy_for());
                     monitor.set_safe("inference stuck");
                     monitor.stop();
+                    if (s.pi_direct) pico_out.reset();
                     log::shutdown();
                     std::_Exit(kExitError);  // the stuck thread cannot be joined
                 }
@@ -204,8 +210,9 @@ int main(int argc, char** argv) {
             if (!s.headless) {
                 std::string footer = std::string("AI ") + (worker.ready() ? "OK" : "RESTARTING");
                 if (link) footer += " | PICO " + link->describe();
+                if (s.pi_direct) footer += " | PI GPIO";
                 if (s.calibrate_ear) footer += " | CAL: keep eyes open";
-                else if (link) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
+                else if (pico_out) footer += monitor.warning_active() ? " | FAN CMD ON" : " | FAN CMD off";
                 if (have_frame && out.ok && view.status != Status::AiError) {
                     draw(out.frame, view, monitor.fps(), footer, s.ear_threshold);
                     cv::imshow(kWindow, out.frame);
@@ -245,6 +252,7 @@ int main(int argc, char** argv) {
         if (g_stop) LOG_I("h2wake", "Signal received, stopping");
         monitor.set_safe("shutdown");
         monitor.stop();
+        if (s.pi_direct) pico_out.reset();
         worker.stop();
         camera.stop();
         if (!s.headless) cv::destroyAllWindows();

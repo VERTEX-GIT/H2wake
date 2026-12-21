@@ -54,6 +54,9 @@ std::string apply(Settings* s, const std::string& key, const std::string& value)
     auto bad = [&](const char* what) { return key + ": " + what + " ('" + value + "')"; };
     if (key == "camera") s->camera = value;
     else if (key == "pico_port") s->pico_port = value;
+    else if (key == "pi_direct") {
+        if (!to_bool(value, &s->pi_direct)) return bad("not a boolean");
+    }
     else if (key == "max_frame_age") {
         if (!to_double(value, &s->max_frame_age)) return bad("not a number");
     } else if (key == "ear_threshold") {
@@ -153,6 +156,7 @@ const char* usage() {
            "  --fan-aim-offset MM    camera height above the fan axis (0 = centre the face)\n"
            "  --inference-timeout S  max seconds for one inference\n"
            "  --calibrate-ear        look at camera with eyes open, print threshold and exit (no UART)\n"
+           "  --pi-direct            drive fan, hardware PWM and I2C on the Pi 4B\n"
            "  --headless             no preview window\n"
            "  --model-dir DIR        directory with the .onnx models\n"
            "  --threads N            inference threads (1..4, default 2)\n"
@@ -172,7 +176,7 @@ ParseResult parse_args(int argc, const char* const* argv, const std::string& def
     }
     r.settings.config_path = config;
     r.problems = load_ini(config, &r.settings);
-    static const std::set<std::string> flags = {"--calibrate-ear", "--headless", "--no-pin", "--spin", "--help", "-h"};
+    static const std::set<std::string> flags = {"--calibrate-ear", "--pi-direct", "--headless", "--no-pin", "--spin", "--help", "-h"};
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--config") {
@@ -181,6 +185,7 @@ ParseResult parse_args(int argc, const char* const* argv, const std::string& def
         }
         if (flags.count(a)) {
             if (a == "--calibrate-ear") r.settings.calibrate_ear = true;
+            if (a == "--pi-direct") r.settings.pi_direct = true;
             if (a == "--headless") r.settings.headless = true;
             if (a == "--no-pin") r.settings.pin_cores = false;
             if (a == "--spin") r.settings.spin = true;

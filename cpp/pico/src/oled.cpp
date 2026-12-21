@@ -36,21 +36,21 @@ void fb_text(uint8_t* fb, const char* text, int x, int y) {
     }
 }
 
-void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1]) {
+void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1], const char* link_name) {
     const size_t cap = kOledMaxChars + 1;  // snprintf truncates to 16 chars like text[:16]
     const char* link = s.link == LinkView::Online ? "ONLINE" : s.link == LinkView::Lost ? "LOST" : "WAIT";
     if (s.bad) std::snprintf(lines[0], cap, "H2WAKE ERR:%u", unsigned(s.bad));
     else std::snprintf(lines[0], cap, "H2WAKE");
-    std::snprintf(lines[1], cap, "UART: %s", link);
+    std::snprintf(lines[1], cap, "%s: %s", link_name, link);
     std::snprintf(lines[2], cap, "%s", display_label(s.code));
     std::snprintf(lines[3], cap, "FAN: %s", s.fan ? "ON" : "OFF");
     std::snprintf(lines[4], cap, "TRACK: %s", s.tracking ? "ON" : "HOLD");
     std::snprintf(lines[5], cap, "DROWSY: %lu", static_cast<unsigned long>(s.count > 999999 ? 999999 : s.count));
 }
 
-void render_status(const DisplaySnapshot& s, uint8_t* fb) {
+void render_status(const DisplaySnapshot& s, uint8_t* fb, const char* link_name) {
     char lines[6][kOledMaxChars + 1];
-    status_lines(s, lines);
+    status_lines(s, lines, link_name);
     fb_clear(fb);
     for (int i = 0; i < 6; ++i) fb_text(fb, lines[i], 0, i * 10);
 }
@@ -107,8 +107,8 @@ bool OledPanel::init(OledBus& bus, OledController controller) {
     return ok;
 }
 
-bool OledPanel::show(OledBus& bus, const DisplaySnapshot& s) {
-    render_status(s, tx_ + 1);
+bool OledPanel::show(OledBus& bus, const DisplaySnapshot& s, const char* link_name) {
+    render_status(s, tx_ + 1, link_name);
     return flush(bus);
 }
 

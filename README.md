@@ -4,6 +4,8 @@ Pi 4B가 카메라로 눈을 보고 졸음을 판정합니다. 두 눈을 1.5초
 
 **설치·배선·플래시·캘리브레이션·테스트·당일 체크리스트: [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)**
 
+Pico 없이 팬·서보·OLED를 사용하려면 [Pi 4B 단독 모드](docs/PI4_DIRECT.md)를 참고하세요.
+
 ## 빠른 시작 (Pi 4B, Raspberry Pi OS 64bit)
 
 ~~~sh

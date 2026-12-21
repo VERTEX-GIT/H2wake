@@ -22,9 +22,9 @@ bool fb_get(const uint8_t* fb, int x, int y);
 void fb_text(uint8_t* fb, const char* text, int x, int y);  // like FrameBuffer.text, 8x8 glyphs
 
 // The six status lines, each at most 16 characters.
-void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1]);
+void status_lines(const DisplaySnapshot& s, char lines[6][kOledMaxChars + 1], const char* link_name = "UART");
 // Full screen: lines at y = 0, 10, ..., 50.
-void render_status(const DisplaySnapshot& s, uint8_t* fb);
+void render_status(const DisplaySnapshot& s, uint8_t* fb, const char* link_name = "UART");
 
 class OledBus {
 public:
@@ -39,7 +39,7 @@ public:
     // Probes 0x3C/0x3D (or kOledAddress), sends the init sequence, clears
     // the screen and turns the display on.
     bool init(OledBus& bus, OledController controller);
-    bool show(OledBus& bus, const DisplaySnapshot& s);
+    bool show(OledBus& bus, const DisplaySnapshot& s, const char* link_name = "UART");
     uint8_t address() const { return address_; }
     OledController controller() const { return controller_; }
     const uint8_t* framebuffer() const { return tx_ + 1; }
